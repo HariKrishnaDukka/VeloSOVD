@@ -7,8 +7,15 @@
 #   tools/dev_stack.sh front    restart only the FRONT ECU (its simulated fault comes back)
 #   tools/dev_stack.sh down     stop everything and remove the network
 #
-# Needs: cargo build --workspace done, pki/dev and auth/users.toml present (from M1), sudo.
+# Needs: cargo build --workspace done, pki/dev and auth/users.toml present (from M1).
+# Asks for your sudo password once, then runs everything as root.
 set -euo pipefail
+
+# Run as root from here on: ONE sudo for the whole script. Background sudo calls inside a
+# script left the terminal in raw mode (new lines no longer returned to the left edge).
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo --preserve-env=DEV_STACK_RUN "$0" "$@"
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 P="$ROOT/pki/dev"
@@ -17,19 +24,17 @@ BIN="$ROOT/target/debug"
 RUN="${DEV_STACK_RUN:-/tmp/velosovd-m2-live}"
 mkdir -p "$RUN"
 
-alive() { [ -f "$RUN/$1.pid" ] && sudo kill -0 "$(sudo cat "$RUN/$1.pid")" 2>/dev/null; }
+alive() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
 
 # svc <name> <namespace> VAR=value ... <binary>: run one process inside a network namespace.
 svc() {
     local n=$1 ns=$2
     shift 2
-    # The log is written by the calling user on purpose (sudo only runs the process).
-    # shellcheck disable=SC2024
-    sudo sh -c 'pf=$1; ns=$2; shift 2; echo $$ > "$pf"; exec ip netns exec "$ns" env "$@"' \
+    # setsid: the process has no controlling terminal, so it can never touch yours.
+    setsid sh -c 'pf=$1; ns=$2; shift 2; echo $$ > "$pf"; exec ip netns exec "$ns" env "$@"' \
         sh "$RUN/$n.pid" "$ns" "$@" >"$RUN/$n.log" 2>&1 </dev/null &
-    disown
     sleep 1
-    echo "$n started (pid $(sudo cat "$RUN/$n.pid"))"
+    echo "$n started (pid $(cat "$RUN/$n.pid"))"
 }
 
 start_front() {
@@ -59,8 +64,8 @@ start_auth() {
 }
 
 stop_one() {
-    if alive "$1"; then sudo kill "$(sudo cat "$RUN/$1.pid")" 2>/dev/null || true; fi
-    rm -f "$RUN/$1.pid" 2>/dev/null || sudo rm -f "$RUN/$1.pid"
+    if alive "$1"; then kill "$(cat "$RUN/$1.pid")" 2>/dev/null || true; fi
+    rm -f "$RUN/$1.pid"
 }
 
 case "${1:-}" in
@@ -68,15 +73,14 @@ up)
     for b in sovd-server virtual-ecu auth-service; do
         [ -x "$BIN/$b" ] || { echo "missing $BIN/$b - run: cargo build --workspace" >&2; exit 2; }
     done
-    sudo -v
-    ip netns list | grep -q sdv-central-ns || sudo "$ROOT/tools/setup_sovd_network.sh" up >/dev/null
+    ip netns list | grep -q sdv-central-ns || "$ROOT/tools/setup_sovd_network.sh" up >/dev/null
     start_front; start_rear; start_central; start_auth
     for _ in $(seq 1 15); do
-        sudo ip netns exec sdv-central-ns ss -ltn 2>/dev/null | grep -q ':8010 ' &&
-            sudo ip netns exec sdv-central-ns ss -ltn 2>/dev/null | grep -q ':8020 ' && break
+        ip netns exec sdv-central-ns ss -ltn 2>/dev/null | grep -q ':8010 ' &&
+            ip netns exec sdv-central-ns ss -ltn 2>/dev/null | grep -q ':8020 ' && break
         sleep 1
     done
-    sudo ip netns exec sdv-central-ns ss -ltn | grep -E ':8010 |:8020 ' \
+    ip netns exec sdv-central-ns ss -ltn | grep -E ':8010 |:8020 ' \
         || { echo "central or auth-service did not start; see $RUN/central.log and $RUN/auth.log" >&2; exit 1; }
     "$ROOT/tools/studio_tunnels.sh" up
     "$ROOT/tools/studio_tunnels.sh" status
@@ -90,17 +94,15 @@ status)
     "$ROOT/tools/studio_tunnels.sh" status
     ;;
 front)
-    sudo -v
     stop_one front
     sleep 1
     start_front
     ;;
 down)
-    sudo -v
     "$ROOT/tools/studio_tunnels.sh" down || true
     for n in auth central rear front; do stop_one "$n"; done
     sleep 2
-    sudo "$ROOT/tools/setup_sovd_network.sh" down || true
+    "$ROOT/tools/setup_sovd_network.sh" down || true
     echo "stack stopped"
     ;;
 *)
