@@ -29,6 +29,7 @@ mod routes;
 mod state;
 mod tls_config;
 mod uds_policy;
+mod uds_translate;
 mod zonal_client;
 
 use crate::{routes::*, state::*, zonal_client::*};
