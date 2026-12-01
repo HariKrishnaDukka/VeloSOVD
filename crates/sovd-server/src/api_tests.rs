@@ -566,16 +566,21 @@ mod payload_forwarding_integration_tests {
 
         async fn mock_clear_faults(
             State(dtcs): State<MockDtcStore>,
-        ) -> Json<UdsDiagnosticResponse> {
+            Json(request): Json<UdsDiagnosticRequest>,
+        ) -> Result<Json<UdsDiagnosticResponse>, StatusCode> {
+            if request.payload_hex != "14FFFFFF" {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+
             dtcs.lock()
                 .expect("Mock DTC store lock must succeed")
                 .clear();
 
-            Json(UdsDiagnosticResponse {
+            Ok(Json(UdsDiagnosticResponse {
                 ecu_id: "ECM".to_string(),
-                request_hex: "14FFFFFF".to_string(),
+                request_hex: request.payload_hex,
                 response_hex: Some("54".to_string()),
-            })
+            }))
         }
 
         let topology_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -598,10 +603,7 @@ mod payload_forwarding_integration_tests {
 
         let seeded_dtcs = Arc::new(StdMutex::new(vec!["P0128".to_string()]));
         let mock_app = Router::new()
-            .route(
-                "/ecus/ECM/diagnostics/operations/clear-faults",
-                post(mock_clear_faults),
-            )
+            .route("/ecus/ECM/diagnostics/requests", post(mock_clear_faults))
             .with_state(Arc::clone(&seeded_dtcs));
 
         let mock_task = tokio::spawn(async move {
@@ -947,11 +949,10 @@ mod payload_forwarding_integration_tests {
 
     #[tokio::test]
     async fn retrieves_individual_fault_from_zonal_server() {
-        use axum::routing::delete;
-
-        // Faults are read with UDS ReadDTCInformation (0x19 0x02, mask 0xFF) through the zonal
-        // raw UDS endpoint. The mock ECU holds P0128 (status 0x09) and P0300 (status 0x08).
-        // Deleting still goes through the zonal HTTP routes (M4 step 2c-2).
+        // Faults are read with UDS ReadDTCInformation (0x19 0x02, mask 0xFF) and cleared with
+        // ClearDiagnosticInformation (0x14) through the zonal raw UDS endpoint. The mock ECU
+        // holds P0128 (status 0x09) and P0300 (status 0x08); P0301 is a valid code it does
+        // not hold (NRC 0x31).
         async fn mock_uds(
             Path(ecu_id): Path<String>,
             Json(request): Json<UdsDiagnosticRequest>,
@@ -961,6 +962,8 @@ mod payload_forwarding_integration_tests {
             }
             let response_hex = match request.payload_hex.as_str() {
                 "1902FF" => "5902FF0128000903000008",
+                "14FFFFFF" | "14012800" => "54",
+                "14030100" => "7F1431",
                 _ => return Err(StatusCode::BAD_REQUEST),
             };
             Ok(Json(UdsDiagnosticResponse {
@@ -968,24 +971,6 @@ mod payload_forwarding_integration_tests {
                 request_hex: request.payload_hex,
                 response_hex: Some(response_hex.to_string()),
             }))
-        }
-
-        async fn mock_delete_faults(Path(ecu_id): Path<String>) -> Result<StatusCode, StatusCode> {
-            if ecu_id != "ECM" {
-                return Err(StatusCode::NOT_FOUND);
-            }
-
-            Ok(StatusCode::NO_CONTENT)
-        }
-
-        async fn mock_delete_fault(
-            Path((ecu_id, fault_code)): Path<(String, String)>,
-        ) -> Result<StatusCode, StatusCode> {
-            if ecu_id != "ECM" || fault_code != "P0128" {
-                return Err(StatusCode::NOT_FOUND);
-            }
-
-            Ok(StatusCode::NO_CONTENT)
         }
 
         let topology_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1006,13 +991,7 @@ mod payload_forwarding_integration_tests {
             .expect("Mock address must be available")
             .port();
 
-        let mock_app = Router::new()
-            .route("/ecus/{id}/diagnostics/requests", post(mock_uds))
-            .route("/ecus/{id}/diagnostics/faults", delete(mock_delete_faults))
-            .route(
-                "/ecus/{id}/diagnostics/faults/{fault_code}",
-                delete(mock_delete_fault),
-            );
+        let mock_app = Router::new().route("/ecus/{id}/diagnostics/requests", post(mock_uds));
 
         let mock_task = tokio::spawn(async move {
             axum::serve(mock_listener, mock_app)
@@ -1192,6 +1171,20 @@ mod payload_forwarding_integration_tests {
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
+        // A valid code that the ECU does not hold: NRC 0x31 becomes HTTP 404.
+        let absent_delete_endpoint = format!(
+            "http://{}/api/ecus/ECM/diagnostics/faults/P0301",
+            central_address
+        );
+
+        let response = client
+            .delete(&absent_delete_endpoint)
+            .send()
+            .await
+            .expect("Absent fault deletion must complete");
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
         // Test 6: Delete the complete fault collection.
         let delete_collection_endpoint =
             format!("http://{}/api/ecus/ECM/diagnostics/faults", central_address);
@@ -1252,10 +1245,8 @@ mod clear_fault_history_tests {
             .await
             .expect("Mock zonal listener must bind");
         let mock_port = mock_listener.local_addr().unwrap().port();
-        let mock_app = Router::new().route(
-            "/ecus/ECM/diagnostics/operations/clear-faults",
-            post(mock_negative_clear),
-        );
+        let mock_app =
+            Router::new().route("/ecus/ECM/diagnostics/requests", post(mock_negative_clear));
         let mock_task = tokio::spawn(async move {
             axum::serve(mock_listener, mock_app)
                 .await
@@ -1485,6 +1476,64 @@ mod uds_read_route_tests {
                 .await
                 .expect("Request must complete");
             assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{path}");
+        }
+
+        central_task.abort();
+        mock_task.abort();
+    }
+
+    #[tokio::test]
+    async fn clearing_through_uds_succeeds_and_maps_errors() {
+        let (address, central_task, mock_task) = start_central(vec![
+            ("14FFFFFF", "54"),
+            ("14012800", "54"),
+            ("14030100", "7F1431"),
+        ])
+        .await;
+        let client = Client::new();
+
+        for (method, path, expected) in [
+            ("DELETE", "diagnostics/faults", StatusCode::NO_CONTENT),
+            ("DELETE", "diagnostics/faults/P0128", StatusCode::NO_CONTENT),
+            ("DELETE", "diagnostics/faults/P0301", StatusCode::NOT_FOUND),
+            ("DELETE", "diagnostics/faults/P9999", StatusCode::NOT_FOUND),
+            (
+                "POST",
+                "diagnostics/operations/clear-faults",
+                StatusCode::OK,
+            ),
+        ] {
+            let url = format!("http://{address}/api/ecus/ECM/{path}");
+            let request = if method == "POST" {
+                client.post(url)
+            } else {
+                client.delete(url)
+            };
+            let response = request.send().await.expect("Request must complete");
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+
+        central_task.abort();
+        mock_task.abort();
+
+        // an ECU that refuses to clear (conditionsNotCorrect)
+        let (address, central_task, mock_task) = start_central(vec![("14FFFFFF", "7F1422")]).await;
+        for (method, path) in [
+            ("DELETE", "diagnostics/faults"),
+            ("POST", "diagnostics/operations/clear-faults"),
+        ] {
+            let url = format!("http://{address}/api/ecus/ECM/{path}");
+            let request = if method == "POST" {
+                client.post(url)
+            } else {
+                client.delete(url)
+            };
+            let response = request.send().await.expect("Request must complete");
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_GATEWAY,
+                "{method} {path}"
+            );
         }
 
         central_task.abort();

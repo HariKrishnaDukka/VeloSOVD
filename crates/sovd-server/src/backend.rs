@@ -14,6 +14,7 @@
 //! - Faults, data values and the clear-faults operation still use that HTTP path directly
 //!   in the routes; they move behind this interface in the next step.
 
+use crate::api_error::SovdGenericError;
 use crate::models::{UdsDiagnosticRequest, UdsDiagnosticResponse};
 use axum::http::StatusCode;
 use diagnostic_common::EcuInfo;
@@ -29,9 +30,17 @@ pub(crate) enum BackendError {
     /// The topology names a zone that does not exist.
     Misconfigured,
     /// The ECU or its zonal service could not be reached, or answered an error status.
-    Unreachable,
-    /// The ECU side answered this HTTP status; it is passed on as it is.
-    Upstream(u16),
+    /// The text says why.
+    Unreachable(String),
+    /// The call to the zonal service timed out. Answered like `Unreachable` by the routes;
+    /// the clear-faults operation reports it as a timeout.
+    Timeout,
+    /// The ECU side answered this HTTP status; it is passed on as it is. `error` is the JSON
+    /// error body of the zonal service, when it sent one.
+    Upstream {
+        status: u16,
+        error: Option<SovdGenericError>,
+    },
     /// The answer could not be read.
     Malformed,
 }
@@ -41,9 +50,19 @@ impl BackendError {
         match self {
             Self::UnknownEcu => StatusCode::NOT_FOUND,
             Self::Misconfigured => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::Unreachable | Self::Malformed => StatusCode::BAD_GATEWAY,
-            Self::Upstream(code) => StatusCode::from_u16(*code).unwrap_or(StatusCode::BAD_GATEWAY),
+            Self::Unreachable(_) | Self::Timeout | Self::Malformed => StatusCode::BAD_GATEWAY,
+            Self::Upstream { status, .. } => {
+                StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY)
+            }
         }
+    }
+}
+
+fn send_error(error: reqwest::Error) -> BackendError {
+    if error.is_timeout() {
+        BackendError::Timeout
+    } else {
+        BackendError::Unreachable(error.to_string())
     }
 }
 
@@ -121,9 +140,9 @@ impl EcuBackend for ZonalHttpBackend<'_> {
                     .get(url)
                     .send()
                     .await
-                    .map_err(|_| BackendError::Unreachable)?
+                    .map_err(send_error)?
                     .error_for_status()
-                    .map_err(|_| BackendError::Unreachable)?;
+                    .map_err(|error| BackendError::Unreachable(error.to_string()))?;
                 let mut zone_ecus = response
                     .json::<Vec<EcuInfo>>()
                     .await
@@ -142,9 +161,9 @@ impl EcuBackend for ZonalHttpBackend<'_> {
                 .get(url)
                 .send()
                 .await
-                .map_err(|_| BackendError::Unreachable)?
+                .map_err(send_error)?
                 .error_for_status()
-                .map_err(|_| BackendError::Unreachable)?;
+                .map_err(|error| BackendError::Unreachable(error.to_string()))?;
             response
                 .json::<EcuInfo>()
                 .await
@@ -165,9 +184,11 @@ impl EcuBackend for ZonalHttpBackend<'_> {
                 .json(request)
                 .send()
                 .await
-                .map_err(|_| BackendError::Unreachable)?;
+                .map_err(send_error)?;
             if !response.status().is_success() {
-                return Err(BackendError::Upstream(response.status().as_u16()));
+                let status = response.status().as_u16();
+                let error = response.json::<SovdGenericError>().await.ok();
+                return Err(BackendError::Upstream { status, error });
             }
             response
                 .json::<UdsDiagnosticResponse>()
@@ -195,12 +216,20 @@ mod tests {
             BackendError::Misconfigured.status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
-        assert_eq!(BackendError::Unreachable.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            BackendError::Unreachable("down".to_string()).status(),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(BackendError::Timeout.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(BackendError::Malformed.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(BackendError::Upstream(403).status(), StatusCode::FORBIDDEN);
-        assert_eq!(BackendError::Upstream(404).status(), StatusCode::NOT_FOUND);
+        let upstream = |status| BackendError::Upstream {
+            status,
+            error: None,
+        };
+        assert_eq!(upstream(403).status(), StatusCode::FORBIDDEN);
+        assert_eq!(upstream(404).status(), StatusCode::NOT_FOUND);
         // an invalid status from the ECU side never leaks through
-        assert_eq!(BackendError::Upstream(99).status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(upstream(99).status(), StatusCode::BAD_GATEWAY);
     }
 
     #[test]

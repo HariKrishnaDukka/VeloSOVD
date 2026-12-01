@@ -9,7 +9,6 @@
 //! What UDS does not carry (fault descriptions, value names, scaling) comes from
 //! `platform/config/diagnostic-data.toml`. The DTC byte layout is chosen per ECU there,
 //! because a real ECU may not use the layout of the virtual ECU.
-#![allow(dead_code)] // the clear functions are wired into the routes in M4 step 2c-2
 
 use serde::Deserialize;
 use std::{collections::HashMap, collections::HashSet, path::Path};
