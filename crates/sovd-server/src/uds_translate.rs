@@ -96,7 +96,8 @@ impl DtcLayout {
                     Some((base, ftb))
                         if ftb.len() == 2 && ftb.bytes().all(|b| b.is_ascii_hexdigit()) =>
                     {
-                        let ftb = u8::from_str_radix(ftb, 16).map_err(|_| TranslateError::UnknownDtc)?;
+                        let ftb =
+                            u8::from_str_radix(ftb, 16).map_err(|_| TranslateError::UnknownDtc)?;
                         (base, ftb)
                     }
                     Some(_) => return Err(TranslateError::UnknownDtc),
@@ -182,7 +183,9 @@ pub(crate) fn parse_read_dtc_response(
 ) -> Result<Vec<ReportedDtc>, TranslateError> {
     check_negative(response, SID_READ_DTC)?;
     if response.len() < 3 || response[0] != 0x59 || response[1] != 0x02 {
-        return Err(TranslateError::Malformed("not a reportDTCByStatusMask answer"));
+        return Err(TranslateError::Malformed(
+            "not a reportDTCByStatusMask answer",
+        ));
     }
     let records = &response[3..];
     if !records.len().is_multiple_of(4) {
@@ -217,7 +220,9 @@ pub(crate) fn parse_did_response(response: &[u8], did: u16) -> Result<&[u8], Tra
         || response[1] != (did >> 8) as u8
         || response[2] != did as u8
     {
-        return Err(TranslateError::Malformed("answer is for another identifier"));
+        return Err(TranslateError::Malformed(
+            "answer is for another identifier",
+        ));
     }
     Ok(&response[3..])
 }
@@ -295,7 +300,10 @@ fn validate_data(entries: &[DataConfig]) -> Result<(), String> {
             return Err(format!("data id {} is listed twice", entry.id));
         }
         if !dids.insert(entry.did) {
-            return Err(format!("data identifier {:#06X} is listed twice", entry.did));
+            return Err(format!(
+                "data identifier {:#06X} is listed twice",
+                entry.did
+            ));
         }
     }
     Ok(())
@@ -377,8 +385,18 @@ mod tests {
     #[test]
     fn dtc_layout_rejects_what_it_cannot_encode() {
         for code in [
-            "", "P4000", "P012G", "p0128", "P012", "P01280", "P0128-", "P0128-1", "P0128-+1",
-            "P0128-GG", "X0128", "\u{e9}0128",
+            "",
+            "P4000",
+            "P012G",
+            "p0128",
+            "P012",
+            "P01280",
+            "P0128-",
+            "P0128-1",
+            "P0128-+1",
+            "P0128-GG",
+            "X0128",
+            "\u{e9}0128",
         ] {
             assert_eq!(
                 DtcLayout::SaeJ2012.bytes(code),
@@ -394,13 +412,19 @@ mod tests {
         assert_eq!(DtcLayout::RawHex.bytes("012800"), Ok([0x01, 0x28, 0x00]));
         assert_eq!(DtcLayout::RawHex.bytes("0128ab"), Ok([0x01, 0x28, 0xAB]));
         for code in ["", "01280", "01280G", "0128000"] {
-            assert_eq!(DtcLayout::RawHex.bytes(code), Err(TranslateError::UnknownDtc));
+            assert_eq!(
+                DtcLayout::RawHex.bytes(code),
+                Err(TranslateError::UnknownDtc)
+            );
         }
     }
 
     #[test]
     fn builds_uds_requests() {
-        assert_eq!(read_dtc_request(ALL_DTC_STATUS_MASK), vec![0x19, 0x02, 0xFF]);
+        assert_eq!(
+            read_dtc_request(ALL_DTC_STATUS_MASK),
+            vec![0x19, 0x02, 0xFF]
+        );
         assert_eq!(clear_all_request(), vec![0x14, 0xFF, 0xFF, 0xFF]);
         assert_eq!(
             clear_one_request(DtcLayout::SaeJ2012, "P0128"),
@@ -423,7 +447,9 @@ mod tests {
                 status: 0x09
             }])
         );
-        let two = [0x59, 0x02, 0xFF, 0x01, 0x28, 0x00, 0x09, 0x90, 0x00, 0x00, 0x08];
+        let two = [
+            0x59, 0x02, 0xFF, 0x01, 0x28, 0x00, 0x09, 0x90, 0x00, 0x00, 0x08,
+        ];
         let parsed = parse_read_dtc_response(DtcLayout::SaeJ2012, &two).expect("two DTCs");
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[1].code, "B1000");
@@ -489,7 +515,9 @@ mod tests {
     #[test]
     fn reads_speed_through_the_configuration() {
         let config = config();
-        let speed = config.data_for("vehicle-speed").expect("vehicle-speed is configured");
+        let speed = config
+            .data_for("vehicle-speed")
+            .expect("vehicle-speed is configured");
         assert_eq!(speed.did, 0xF40D);
 
         let data = parse_did_response(&[0x62, 0xF4, 0x0D, 0x41], speed.did).expect("answer");
@@ -534,7 +562,10 @@ mod tests {
             config.description("P0128"),
             "Coolant thermostat temperature below threshold"
         );
-        assert_eq!(config.description("B1000"), "Body control configuration fault");
+        assert_eq!(
+            config.description("B1000"),
+            "Body control configuration fault"
+        );
         assert_eq!(config.description("P9999"), NO_DESCRIPTION);
         let speed = config.data_for("vehicle-speed").expect("vehicle-speed");
         assert_eq!(speed.name, "vehicle_speed");
@@ -560,8 +591,12 @@ mod tests {
 
     #[test]
     fn configuration_errors_are_reported() {
-        let data = |extra: &str| format!("[[data]]\nid = \"a\"\nname = \"a\"\ndid = 1\nunit = \"u\"\n{extra}");
-        assert!(DiagnosticData::from_toml_str("[ecu.default]\ndtc_layout = \"iso-9999\"\n").is_err());
+        let data = |extra: &str| {
+            format!("[[data]]\nid = \"a\"\nname = \"a\"\ndid = 1\nunit = \"u\"\n{extra}")
+        };
+        assert!(
+            DiagnosticData::from_toml_str("[ecu.default]\ndtc_layout = \"iso-9999\"\n").is_err()
+        );
         assert!(DiagnosticData::from_toml_str(&data("bytes = 0\n")).is_err());
         assert!(DiagnosticData::from_toml_str(&data("bytes = 5\n")).is_err());
         assert!(DiagnosticData::from_toml_str(&data("bytes = 1\n")).is_ok());
