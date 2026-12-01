@@ -59,3 +59,7 @@ A successful report or fix does not imply that the demonstrator is suitable
 for deployment in a real vehicle, production environment, or safety-critical
 system. No production security or standards-conformance qualification is
 claimed.
+
+## Security testing
+
+The security track (threat analysis, attack-surface list, test plan and registers) is described in `docs/security/README.md`. A threat analysis or a penetration test is not ISO/SAE 21434, UNECE R155 or R156 compliance, not SOVD (ISO 17978) conformance and not a certification, and no such claim is made for this project.
