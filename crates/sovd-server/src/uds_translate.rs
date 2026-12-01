@@ -194,7 +194,9 @@ pub(crate) fn parse_read_dtc_response(
         ));
     }
     Ok(records
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|r| ReportedDtc {
             code: layout.code([r[0], r[1], r[2]]),
             status: r[3],
