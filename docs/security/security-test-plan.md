@@ -31,7 +31,9 @@ The scope document's independent third-party validation (its Table 7, stage 6) i
 | No per-client rate limit on sovd-server | S2 | DEV-SECT-04 |
 | No unit tests or fuzz target for `isotp.rs` | S3 | DEV-SECT-05 |
 | No test proving FRONT cannot reach REAR; no firewall rules | S4 | DEV-SECT-06 |
-| No `npm audit` step in CI | S1 | DEV-SECT-07 |
+| No `npm audit` step in CI (added in S1; first CI run pending) | S1 | DEV-SECT-07 |
+| `sovd-studio/src-tauri/Cargo.lock` not audited in CI; two vulnerabilities found by a manual audit (F-001, F-002) | S1 | DEV-SECT-08 |
+| Advisory warnings in the Tauri GTK3 stack (glib, proc-macro-error, chrono) | tracked | DEV-SECT-09 |
 
 ## Note for S3
 
