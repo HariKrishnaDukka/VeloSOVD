@@ -667,3 +667,22 @@ Requirements: `PRJ-EXP-01` … `PRJ-EXP-07`, `PRJ-SIL-01`. Evidence: `docs/evide
 | DEV-EXP-05 | PRJ-EXP-07 | The raw UDS node in the Explorer is a placeholder; raw UDS stays in the older SOVD Explorer workbench | Two entry points | Replace with the trace and raw UDS window of the next milestone |
 | DEV-EXP-06 | PRJ-EXP-06 | Visibility gating depends on dockview tab events and was not yet measured in a clean idle window | Polling while hidden would add audit noise | Measure; set the initial visibility from the real tab state if needed |
 | DEV-EXP-07 | PRJ-EXP-01 | Fault descriptions come from the ECU side (virtual-ecu) and are not derived from UDS; the status bit names follow commonly published ISO 14229-1 names and were not checked against the standard text | A wrong label if the names differ | Check against the licensed standard; move descriptions to a configuration table with the ECU backend interface |
+
+
+## 14. Security track (S0 to S5): wording and known gaps
+
+Documents: `docs/security/README.md`. Gap list and stages: `docs/security/security-test-plan.md`.
+
+**Compliance boundary.** A threat analysis, a vulnerability assessment and a penetration test are not ISO/SAE 21434 compliance, not UNECE R155 or R156 compliance, not SOVD (ISO 17978) conformance and not a certification, and passing them establishes none of these. The standards named in the scope document are reference documents; this project claims compliance with none of them. SOVD is still at testing and pre-production stage in industry and no settled release is assumed. The threat analysis in `docs/security/tara-lite.md` is reasoning ("analysis, not tested"), not a test result.
+
+The gaps below were found by reading the repository on `main` at `b201ceb`. They have no requirement row because no test exists yet.
+
+| ID | Requirement | Limitation | Risk | Planned resolution |
+|---|---|---|---|---|
+| DEV-SECT-01 | — | No certificate revocation (CRL or OCSP) in central, the zonal services, auth-service or Studio | A stolen device certificate stays valid until it expires | Decide a revocation approach and test it (S1) |
+| DEV-SECT-02 | — | The checks for missing, untrusted and expired client certificates, wrong server identity and TLS 1.2 refusal exist only in the manual harness `tools/run_local_checks.sh` | No repeatable evidence in CI | Repeatable tests with retained evidence (S1) |
+| DEV-SECT-03 | — | auth-service has no request rate limit; lockout is per account and in memory (see DEV-AUTH-03) | Password guessing across many accounts; an attacker can lock users out | Rate limit and persisted counters (S1) |
+| DEV-SECT-04 | — | sovd-server has a global concurrency cap but no per-client rate limit (see DEV-SEC-04) | One client can starve the others | Per-client limit (S2) |
+| DEV-SECT-05 | — | `crates/virtual-ecu/src/isotp.rs` has no unit tests and no fuzz target (the kernel performs ISO-TP segmentation; the file is socket glue) | Parser and `unsafe` code not exercised by malformed input | Unit tests; fuzz targets on the UDS dispatcher and DoIP parsers, decided at S3 |
+| DEV-SECT-06 | — | No test shows that FRONT cannot reach REAR or the host; the namespace setup adds no firewall rules | Isolation is assumed, not shown | Isolation test and firewall rules (S4) |
+| DEV-SECT-07 | — | CI has `cargo audit` and `cargo deny` but no `npm audit` for `sovd-studio` | Vulnerable npm dependencies go unnoticed | Add an npm audit step (S1) |
