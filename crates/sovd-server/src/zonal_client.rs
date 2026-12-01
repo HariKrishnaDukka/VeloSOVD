@@ -1,6 +1,7 @@
 //! Central-to-zonal HTTPS/mTLS client and the zonal clear-faults call.
 
-use crate::{api_error::*, models::*};
+use crate::backend::{BackendError, EcuBackend};
+use crate::{api_error::*, models::*, uds_translate};
 use axum::http::StatusCode;
 use reqwest::Client;
 use std::time::Duration;
@@ -161,43 +162,53 @@ pub(crate) fn validate_clear_fault_response(
     Err(ClearFaultError::UnexpectedResponseLength(bytes.len()))
 }
 
-pub(crate) async fn invoke_clear_faults(
-    client: &Client,
-    url: String,
-) -> Result<(), ClearFaultError> {
-    let response = client.post(url).send().await.map_err(|error| {
-        if error.is_timeout() {
-            ClearFaultError::Timeout
-        } else {
-            ClearFaultError::Transport(error.to_string())
+/// Map what a backend call can fail with to the clear-faults error taxonomy.
+pub(crate) fn clear_fault_error(error: BackendError) -> ClearFaultError {
+    match error {
+        BackendError::Timeout => ClearFaultError::Timeout,
+        BackendError::Unreachable(text) => ClearFaultError::Transport(text),
+        BackendError::Malformed => {
+            ClearFaultError::MalformedResponse("unreadable answer of the zonal service".to_string())
         }
-    })?;
-
-    if !response.status().is_success() {
-        let status =
-            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-        if let Ok(error) = response.json::<SovdGenericError>().await {
-            return Err(match error.error_code.as_str() {
-                "queue-full" => ClearFaultError::QueueFull,
-                "dispatcher-unavailable" => ClearFaultError::DispatcherUnavailable,
-                "response-unavailable" => ClearFaultError::ResponseUnavailable,
-                "timeout" => ClearFaultError::Timeout,
-                _ => ClearFaultError::Upstream { status, error },
-            });
+        BackendError::UnknownEcu => ClearFaultError::Transport("unknown ECU".to_string()),
+        BackendError::Misconfigured => {
+            ClearFaultError::Transport("ECU zone is not configured".to_string())
         }
-        return Err(match status {
-            StatusCode::GATEWAY_TIMEOUT => ClearFaultError::Timeout,
-            StatusCode::SERVICE_UNAVAILABLE => ClearFaultError::QueueFull,
-            _ => ClearFaultError::Transport(format!("zonal HTTP status {}", status.as_u16())),
-        });
+        BackendError::Upstream { status, error } => {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            if let Some(error) = error {
+                return match error.error_code.as_str() {
+                    "queue-full" => ClearFaultError::QueueFull,
+                    "dispatcher-unavailable" => ClearFaultError::DispatcherUnavailable,
+                    "response-unavailable" => ClearFaultError::ResponseUnavailable,
+                    "timeout" => ClearFaultError::Timeout,
+                    _ => ClearFaultError::Upstream { status, error },
+                };
+            }
+            match status {
+                StatusCode::GATEWAY_TIMEOUT => ClearFaultError::Timeout,
+                StatusCode::SERVICE_UNAVAILABLE => ClearFaultError::QueueFull,
+                _ => ClearFaultError::Transport(format!("zonal HTTP status {}", status.as_u16())),
+            }
+        }
     }
+}
 
-    let result = response
-        .json::<UdsDiagnosticResponse>()
+/// Clear the whole fault memory of an ECU with UDS ClearDiagnosticInformation (14 FF FF FF),
+/// sent through the ECU backend.
+pub(crate) async fn clear_all_faults(
+    backend: &dyn EcuBackend,
+    ecu: &str,
+) -> Result<(), ClearFaultError> {
+    let request = UdsDiagnosticRequest {
+        payload_hex: uds_translate::to_hex(&uds_translate::clear_all_request()),
+    };
+    let response = backend
+        .request(ecu, &request)
         .await
-        .map_err(|error| ClearFaultError::MalformedResponse(error.to_string()))?;
+        .map_err(clear_fault_error)?;
 
-    validate_clear_fault_response(result.response_hex.as_deref())
+    validate_clear_fault_response(response.response_hex.as_deref())
 }
 
 /// Build the Central-to-Zonal HTTPS client.
@@ -244,6 +255,69 @@ pub(crate) fn build_zonal_mtls_client() -> Result<Client, Box<dyn std::error::Er
 #[cfg(test)]
 mod clear_fault_response_tests {
     use super::*;
+
+    #[test]
+    fn maps_backend_errors_to_clear_fault_errors() {
+        let body = |code: &str| {
+            Some(SovdGenericError {
+                error_code: code.to_string(),
+                message: "m".to_string(),
+                vendor_code: None,
+            })
+        };
+        let upstream = |status: u16, error| BackendError::Upstream { status, error };
+
+        assert_eq!(
+            clear_fault_error(BackendError::Timeout),
+            ClearFaultError::Timeout
+        );
+        assert_eq!(
+            clear_fault_error(BackendError::Unreachable("down".to_string())),
+            ClearFaultError::Transport("down".to_string())
+        );
+        assert!(matches!(
+            clear_fault_error(BackendError::Malformed),
+            ClearFaultError::MalformedResponse(_)
+        ));
+        assert!(matches!(
+            clear_fault_error(BackendError::UnknownEcu),
+            ClearFaultError::Transport(_)
+        ));
+        // without a body the status decides
+        assert_eq!(
+            clear_fault_error(upstream(504, None)),
+            ClearFaultError::Timeout
+        );
+        assert_eq!(
+            clear_fault_error(upstream(503, None)),
+            ClearFaultError::QueueFull
+        );
+        assert!(matches!(
+            clear_fault_error(upstream(500, None)),
+            ClearFaultError::Transport(_)
+        ));
+        // with a body the error code decides
+        assert_eq!(
+            clear_fault_error(upstream(503, body("queue-full"))),
+            ClearFaultError::QueueFull
+        );
+        assert_eq!(
+            clear_fault_error(upstream(503, body("dispatcher-unavailable"))),
+            ClearFaultError::DispatcherUnavailable
+        );
+        assert_eq!(
+            clear_fault_error(upstream(502, body("response-unavailable"))),
+            ClearFaultError::ResponseUnavailable
+        );
+        assert_eq!(
+            clear_fault_error(upstream(504, body("timeout"))),
+            ClearFaultError::Timeout
+        );
+        assert!(matches!(
+            clear_fault_error(upstream(500, body("other"))),
+            ClearFaultError::Upstream { .. }
+        ));
+    }
 
     #[test]
     fn accepts_only_exact_one_byte_positive_response() {

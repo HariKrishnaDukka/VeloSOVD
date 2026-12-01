@@ -1,6 +1,7 @@
 //! Operation execution handlers (`/api` and `/sovd/v1`) and the clear-faults executor.
 
 use super::*;
+use crate::backend::ZonalHttpBackend;
 use crate::execution::{
     executor::{
         ExecutionContext, ExecutionError, ExecutionFuture, ExecutionOutput, OperationExecutor,
@@ -88,7 +89,8 @@ pub(crate) fn clear_faults_capabilities() -> ExecutionCapabilities {
     }
 }
 
-/// Executor for the demonstrator's existing zonal clear-faults operation.
+/// Executor for the clear-faults operation: UDS ClearDiagnosticInformation for all DTCs, sent
+/// through the ECU backend.
 /// Stop/freeze/reset are intentionally not advertised: cancelling this HTTP
 /// future cannot prove that the remote ECU stopped processing the request.
 pub(crate) struct ClearFaultsExecutor {
@@ -112,19 +114,20 @@ impl OperationExecutor for ClearFaultsExecutor {
                 .find(|ecu| ecu.id == context.ecu_id)
                 .ok_or_else(|| ExecutionError::Failed("Unknown ECU".to_string()))?;
 
-            let zone = self
-                .topology
-                .zones
-                .iter()
-                .find(|zone| zone.id == ecu.zone)
-                .ok_or_else(|| ExecutionError::Failed("ECU zone is not configured".to_string()))?;
+            if !self.topology.zones.iter().any(|zone| zone.id == ecu.zone) {
+                return Err(ExecutionError::Failed(
+                    "ECU zone is not configured".to_string(),
+                ));
+            }
 
-            let url = format!(
-                "{}://{}:{}/ecus/{}/diagnostics/operations/clear-faults",
-                self.zonal_scheme, zone.zonal_ip, self.zonal_http_port, ecu.id
+            let backend = ZonalHttpBackend::new(
+                &self.client,
+                &self.topology,
+                self.zonal_scheme,
+                self.zonal_http_port,
             );
 
-            invoke_clear_faults(&self.client, url)
+            clear_all_faults(&backend, &ecu.id)
                 .await
                 .map_err(|error| ExecutionError::Failed(error.execution_message()))?;
 

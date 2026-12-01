@@ -1,7 +1,7 @@
 //! Fault (DTC) read, delete and clear handlers.
 
 use super::*;
-use crate::uds_translate::{self, ALL_DTC_STATUS_MASK};
+use crate::uds_translate::{self, ALL_DTC_STATUS_MASK, TranslateError};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -78,88 +78,61 @@ pub(crate) async fn fault_by_code(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
-pub(crate) async fn delete_faults(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, SovdApiError> {
-    let url = resolve_ecu_url(&state, &id).map_err(|status| SovdApiError {
+/// Clear the whole fault memory of an ECU through the backend (UDS 14 FF FF FF).
+async fn clear_all(state: &AppState, ecu: &str) -> Result<(), ClearFaultError> {
+    let concrete = state.backend();
+    let backend: &dyn EcuBackend = &concrete;
+    clear_all_faults(backend, ecu).await
+}
+
+fn ecu_not_found(status: StatusCode, id: &str) -> SovdApiError {
+    SovdApiError {
         status,
         error: SovdGenericError {
             error_code: "not-found".to_string(),
             message: format!("ECU '{id}' is not configured"),
             vendor_code: None,
         },
-    })?;
-
-    let response = state
-        .client
-        .delete(format!("{url}/diagnostics/faults"))
-        .send()
-        .await
-        .map_err(|error| SovdApiError::from(ClearFaultError::Transport(error.to_string())))?;
-
-    let status = response.status();
-
-    if !status.is_success() {
-        let status = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-        let error = response
-            .json::<SovdGenericError>()
-            .await
-            .unwrap_or_else(|_| SovdGenericError {
-                error_code: "uds-transport-error".to_string(),
-                message: format!(
-                    "Zonal fault collection DELETE returned HTTP {}",
-                    status.as_u16()
-                ),
-                vendor_code: None,
-            });
-        return Err(SovdApiError { status, error });
     }
+}
+
+pub(crate) async fn delete_faults(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, SovdApiError> {
+    resolve_ecu_url(&state, &id).map_err(|status| ecu_not_found(status, &id))?;
+
+    clear_all(&state, &id).await.map_err(SovdApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Clear one fault with UDS ClearDiagnosticInformation for that DTC (14 <three bytes>).
 pub(crate) async fn delete_fault(
     State(state): State<AppState>,
     Path((id, fault_code)): Path<(String, String)>,
 ) -> Result<StatusCode, StatusCode> {
-    let url = resolve_ecu_url(&state, &id)?;
+    let layout = state.diagnostic_data.layout_for(&id);
+    // A code that the layout cannot encode cannot be stored, so it is not found.
+    let request =
+        uds_translate::clear_one_request(layout, &fault_code).map_err(|_| StatusCode::NOT_FOUND)?;
+    let answer = uds_exchange(&state, &id, &request).await?;
 
-    let response = state
-        .client
-        .delete(format!("{url}/diagnostics/faults/{fault_code}"))
-        .send()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-    let status = response.status();
-
-    if !status.is_success() {
-        return Err(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY));
+    match uds_translate::parse_clear_response(&answer) {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        // requestOutOfRange: the ECU does not hold that DTC
+        Err(TranslateError::Negative { code: 0x31, .. }) => Err(StatusCode::NOT_FOUND),
+        Err(_) => Err(StatusCode::BAD_GATEWAY),
     }
-
-    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn clear_faults(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<OperationResult>, SovdApiError> {
-    let url = resolve_ecu_url(&state, &id).map_err(|status| SovdApiError {
-        status,
-        error: SovdGenericError {
-            error_code: "not-found".to_string(),
-            message: format!("ECU '{id}' is not configured"),
-            vendor_code: None,
-        },
-    })?;
+    resolve_ecu_url(&state, &id).map_err(|status| ecu_not_found(status, &id))?;
 
-    invoke_clear_faults(
-        &state.client,
-        format!("{url}/diagnostics/operations/clear-faults"),
-    )
-    .await
-    .map_err(SovdApiError::from)?;
+    clear_all(&state, &id).await.map_err(SovdApiError::from)?;
 
     Ok(Json(OperationResult {
         operation: "clear_faults".to_string(),
