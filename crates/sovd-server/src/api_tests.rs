@@ -62,6 +62,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: 9001,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         // R5: seed the single ExecutionManager store (no legacy VecDeque).
@@ -182,6 +183,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: 9001,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -256,6 +258,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: 9001,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -328,6 +331,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: 9001,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -448,6 +452,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: mock_port,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -614,6 +619,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: mock_port,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -817,6 +823,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: mock_port,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -899,6 +906,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: mock_port,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -939,42 +947,26 @@ mod payload_forwarding_integration_tests {
 
     #[tokio::test]
     async fn retrieves_individual_fault_from_zonal_server() {
-        use axum::routing::get;
+        use axum::routing::delete;
 
-        async fn mock_faults(
+        // Faults are read with UDS ReadDTCInformation (0x19 0x02, mask 0xFF) through the zonal
+        // raw UDS endpoint. The mock ECU holds P0128 (status 0x09) and P0300 (status 0x08).
+        // Deleting still goes through the zonal HTTP routes (M4 step 2c-2).
+        async fn mock_uds(
             Path(ecu_id): Path<String>,
-        ) -> Result<Json<Vec<DiagnosticFault>>, StatusCode> {
+            Json(request): Json<UdsDiagnosticRequest>,
+        ) -> Result<Json<UdsDiagnosticResponse>, StatusCode> {
             if ecu_id != "ECM" {
                 return Err(StatusCode::NOT_FOUND);
             }
-
-            Ok(Json(vec![
-                DiagnosticFault {
-                    code: "P0128".to_string(),
-                    description: "Coolant thermostat temperature below threshold".to_string(),
-                    active: true,
-                    status: 0x09,
-                },
-                DiagnosticFault {
-                    code: "P0300".to_string(),
-                    description: "Random or multiple cylinder misfire detected".to_string(),
-                    active: false,
-                    status: 0x08,
-                },
-            ]))
-        }
-        async fn mock_fault(
-            Path((ecu_id, fault_code)): Path<(String, String)>,
-        ) -> Result<Json<DiagnosticFault>, StatusCode> {
-            if ecu_id != "ECM" || fault_code != "P0128" {
-                return Err(StatusCode::NOT_FOUND);
-            }
-
-            Ok(Json(DiagnosticFault {
-                code: "P0128".to_string(),
-                description: "Coolant thermostat temperature below threshold".to_string(),
-                active: true,
-                status: 0x09,
+            let response_hex = match request.payload_hex.as_str() {
+                "1902FF" => "5902FF0128000903000008",
+                _ => return Err(StatusCode::BAD_REQUEST),
+            };
+            Ok(Json(UdsDiagnosticResponse {
+                ecu_id,
+                request_hex: request.payload_hex,
+                response_hex: Some(response_hex.to_string()),
             }))
         }
 
@@ -1015,13 +1007,11 @@ mod payload_forwarding_integration_tests {
             .port();
 
         let mock_app = Router::new()
-            .route(
-                "/ecus/{id}/diagnostics/faults",
-                get(mock_faults).delete(mock_delete_faults),
-            )
+            .route("/ecus/{id}/diagnostics/requests", post(mock_uds))
+            .route("/ecus/{id}/diagnostics/faults", delete(mock_delete_faults))
             .route(
                 "/ecus/{id}/diagnostics/faults/{fault_code}",
-                get(mock_fault).delete(mock_delete_fault),
+                delete(mock_delete_fault),
             );
 
         let mock_task = tokio::spawn(async move {
@@ -1039,6 +1029,7 @@ mod payload_forwarding_integration_tests {
             zonal_http_port: mock_port,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
 
         let app = build_router(state);
@@ -1103,6 +1094,11 @@ mod payload_forwarding_integration_tests {
             .expect("Fault-list response must be valid JSON");
 
         assert_eq!(faults.len(), 2);
+        // P0300 has no description in diagnostic-data.toml, so the fallback text is shown.
+        assert_eq!(faults[1].code, "P0300");
+        assert_eq!(faults[1].description, "No description configured");
+        assert_eq!(faults[1].status, 0x08);
+        assert!(!faults[1].active);
 
         // Test 3: active=true must return only active faults.
         let response = client
@@ -1275,6 +1271,7 @@ mod clear_fault_history_tests {
             zonal_http_port: mock_port,
             zonal_scheme: "http",
             execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
         };
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1356,6 +1353,166 @@ mod clear_fault_history_tests {
             sovd_status["error"][0]["error"]["vendor_code"],
             "UDS_NRC_0x31"
         );
+
+        central_task.abort();
+        mock_task.abort();
+    }
+}
+
+#[cfg(test)]
+mod uds_read_route_tests {
+    use super::*;
+    use axum::{extract::State, routing::post};
+    use diagnostic_common::DiagnosticValue;
+    use std::path::PathBuf;
+
+    /// Request hex -> answer hex of a mock zonal raw UDS endpoint for ECM.
+    type Answers = Arc<Vec<(&'static str, &'static str)>>;
+
+    async fn mock_uds(
+        State(answers): State<Answers>,
+        Path(ecu_id): Path<String>,
+        Json(request): Json<UdsDiagnosticRequest>,
+    ) -> Result<Json<UdsDiagnosticResponse>, StatusCode> {
+        let answer = answers
+            .iter()
+            .find(|(request_hex, _)| *request_hex == request.payload_hex)
+            .map(|(_, answer)| *answer)
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        Ok(Json(UdsDiagnosticResponse {
+            ecu_id,
+            request_hex: request.payload_hex,
+            response_hex: Some(answer.to_string()),
+        }))
+    }
+
+    /// Starts central in front of a mock zonal service. Returns the central address.
+    async fn start_central(
+        answers: Vec<(&'static str, &'static str)>,
+    ) -> (
+        std::net::SocketAddr,
+        tokio::task::JoinHandle<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let topology_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../platform/config/vehicle-topology.toml");
+        let mut topology = VehicleTopology::load(&topology_path).expect("Test topology must load");
+        for zone in &mut topology.zones {
+            zone.zonal_ip = "127.0.0.1".to_string();
+        }
+
+        let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("Mock listener must bind");
+        let mock_port = mock_listener
+            .local_addr()
+            .expect("Mock address must be available")
+            .port();
+        let mock_app = Router::new()
+            .route("/ecus/{id}/diagnostics/requests", post(mock_uds))
+            .with_state(Arc::new(answers));
+        let mock_task = tokio::spawn(async move {
+            axum::serve(mock_listener, mock_app)
+                .await
+                .expect("Mock server failed");
+        });
+
+        let state = AppState {
+            client: Client::builder()
+                .timeout(Duration::from_secs(3))
+                .build()
+                .expect("HTTP client must initialize"),
+            topology,
+            zonal_http_port: mock_port,
+            zonal_scheme: "http",
+            execution_manager: Arc::new(OnceCell::new()),
+            diagnostic_data: crate::uds_translate::test_data(),
+        };
+        let central_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("Central listener must bind");
+        let central_address = central_listener
+            .local_addr()
+            .expect("Central address must be available");
+        let app = build_router(state);
+        let central_task = tokio::spawn(async move {
+            axum::serve(central_listener, app)
+                .await
+                .expect("Central server failed");
+        });
+
+        (central_address, central_task, mock_task)
+    }
+
+    #[tokio::test]
+    async fn vehicle_speed_is_read_through_uds() {
+        let (address, central_task, mock_task) = start_central(vec![("22F40D", "62F40D41")]).await;
+
+        let response = Client::new()
+            .get(format!("http://{address}/api/ecus/ECM/data/vehicle-speed"))
+            .send()
+            .await
+            .expect("Speed request must complete");
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let value: DiagnosticValue = response.json().await.expect("Speed must be valid JSON");
+        assert_eq!(value.name, "vehicle_speed");
+        assert_eq!(value.value, 65.0);
+        assert_eq!(value.unit, "km/h");
+
+        central_task.abort();
+        mock_task.abort();
+    }
+
+    #[tokio::test]
+    async fn uds_negative_and_malformed_answers_become_bad_gateway() {
+        let (address, central_task, mock_task) = start_central(vec![
+            ("1902FF", "7F1912"),
+            // an answer for another identifier
+            ("22F40D", "62F40E41"),
+        ])
+        .await;
+        let client = Client::new();
+
+        for path in [
+            "diagnostics/faults",
+            "diagnostics/faults/P0128",
+            "data/vehicle-speed",
+        ] {
+            let response = client
+                .get(format!("http://{address}/api/ecus/ECM/{path}"))
+                .send()
+                .await
+                .expect("Request must complete");
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{path}");
+        }
+
+        central_task.abort();
+        mock_task.abort();
+    }
+
+    #[tokio::test]
+    async fn empty_fault_memory_is_an_empty_list_and_unknown_code_is_not_found() {
+        let (address, central_task, mock_task) = start_central(vec![("1902FF", "5902FF")]).await;
+        let client = Client::new();
+
+        let response = client
+            .get(format!("http://{address}/api/ecus/ECM/diagnostics/faults"))
+            .send()
+            .await
+            .expect("Fault list request must complete");
+        assert_eq!(response.status(), StatusCode::OK);
+        let faults: Vec<DiagnosticFault> = response.json().await.expect("Valid JSON");
+        assert!(faults.is_empty());
+
+        let response = client
+            .get(format!(
+                "http://{address}/api/ecus/ECM/diagnostics/faults/P0128"
+            ))
+            .send()
+            .await
+            .expect("Fault request must complete");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         central_task.abort();
         mock_task.abort();

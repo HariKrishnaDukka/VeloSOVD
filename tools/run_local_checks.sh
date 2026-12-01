@@ -542,6 +542,7 @@ run_check "start REAR virtual ECU service" start_service REAR "$REAR_NS" "$RUN_D
 
 run_check "start central SOVD service" start_service CENTRAL "$CENTRAL_NS" "$RUN_DIR/central.log" "$CENTRAL_PID_FILE" \
     "SDV_TOPOLOGY=$TOPOLOGY" \
+    "SDV_DIAGNOSTIC_DATA=$REPO_ROOT/platform/config/diagnostic-data.toml" \
     "SDV_TLS_CLIENT_CA_CERT=$CLIENT_CA_CERT" \
     "SDV_TLS_SERVER_CERT=$CENTRAL_SERVER_CERT" \
     "SDV_TLS_SERVER_KEY=$CENTRAL_SERVER_KEY" \

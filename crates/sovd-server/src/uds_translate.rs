@@ -9,7 +9,7 @@
 //! What UDS does not carry (fault descriptions, value names, scaling) comes from
 //! `platform/config/diagnostic-data.toml`. The DTC byte layout is chosen per ECU there,
 //! because a real ECU may not use the layout of the virtual ECU.
-#![allow(dead_code)] // wired into the routes in M4 step 2c
+#![allow(dead_code)] // the clear functions are wired into the routes in M4 step 2c-2
 
 use serde::Deserialize;
 use std::{collections::HashMap, collections::HashSet, path::Path};
@@ -129,6 +129,19 @@ impl DtcLayout {
             }
         }
     }
+}
+
+/// UDS bytes as the uppercase hex text the backend interface carries.
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// The real configuration file, for tests that build an `AppState`.
+#[cfg(test)]
+pub(crate) fn test_data() -> std::sync::Arc<DiagnosticData> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../platform/config/diagnostic-data.toml");
+    std::sync::Arc::new(DiagnosticData::load(&path).expect("diagnostic-data.toml must load"))
 }
 
 // ---- requests ----
@@ -419,6 +432,13 @@ mod tests {
                 Err(TranslateError::UnknownDtc)
             );
         }
+    }
+
+    #[test]
+    fn bytes_become_uppercase_hex_text() {
+        assert_eq!(to_hex(&[0x19, 0x02, 0xFF]), "1902FF");
+        assert_eq!(to_hex(&[0x0A, 0x00]), "0A00");
+        assert_eq!(to_hex(&[]), "");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Vehicle, topology, health and ECU discovery handlers.
 
 use super::*;
+use crate::uds_translate;
 use axum::{
     Json,
     extract::{Path, State},
@@ -209,21 +210,18 @@ pub(crate) async fn vehicle_speed(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<DiagnosticValue>, StatusCode> {
-    let url = resolve_ecu_url(&state, &id)?;
-
-    let response = state
-        .client
-        .get(format!("{url}/data/vehicle-speed"))
-        .send()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?
-        .error_for_status()
+    let config = state
+        .diagnostic_data
+        .data_for("vehicle-speed")
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let answer = uds_exchange(&state, &id, &uds_translate::read_did_request(config.did)).await?;
+    let data = uds_translate::parse_did_response(&answer, config.did)
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let value = config.decode(data).map_err(|_| StatusCode::BAD_GATEWAY)?;
 
-    let value = response
-        .json::<DiagnosticValue>()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-    Ok(Json(value))
+    Ok(Json(DiagnosticValue {
+        name: config.name.clone(),
+        value,
+        unit: config.unit.clone(),
+    }))
 }

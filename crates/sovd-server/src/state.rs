@@ -2,6 +2,7 @@
 
 use crate::backend::ZonalHttpBackend;
 use crate::execution::manager::ExecutionManager;
+use crate::uds_translate::DiagnosticData;
 use axum::http::StatusCode;
 use reqwest::Client;
 use std::sync::Arc;
@@ -17,6 +18,8 @@ pub(crate) struct AppState {
     pub(crate) zonal_http_port: u16,
     pub(crate) zonal_scheme: &'static str,
     pub(crate) execution_manager: Arc<OnceCell<ExecutionManager>>,
+    /// UDS interpretation: DTC layout per ECU, fault descriptions, data definitions.
+    pub(crate) diagnostic_data: Arc<DiagnosticData>,
 }
 
 impl AppState {

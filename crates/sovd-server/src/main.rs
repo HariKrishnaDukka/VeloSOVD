@@ -127,6 +127,12 @@ async fn main() {
     let topology = VehicleTopology::load(&topology_path)
         .unwrap_or_else(|error| panic!("Topology load failed: {error}"));
 
+    let diagnostic_data_path = std::env::var("SDV_DIAGNOSTIC_DATA")
+        .unwrap_or_else(|_| "platform/config/diagnostic-data.toml".to_string());
+    let diagnostic_data =
+        uds_translate::DiagnosticData::load(std::path::Path::new(&diagnostic_data_path))
+            .unwrap_or_else(|error| panic!("[SOVD] Diagnostic data load failed: {error}"));
+
     let zonal_http_port = uniform_zonal_http_port(&topology)
         .unwrap_or_else(|error| panic!("[SOVD] Topology zonal port error: {error}"));
 
@@ -141,6 +147,7 @@ async fn main() {
         // Production path is always HTTPS + mTLS; plain HTTP exists only in tests.
         zonal_scheme: "https",
         execution_manager: Arc::new(OnceCell::new()),
+        diagnostic_data: Arc::new(diagnostic_data),
     };
 
     // R9: build the execution manager now, so a broken setup fails at startup
