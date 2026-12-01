@@ -1423,7 +1423,9 @@ mod standard_dtc_layout_tests {
 
     #[test]
     fn dtc_value_round_trips() {
-        for code in ["P0128", "P0300", "C0123", "B1A2F", "U3FFF", "P2000", "U0000"] {
+        for code in [
+            "P0128", "P0300", "C0123", "B1A2F", "U3FFF", "P2000", "U0000",
+        ] {
             let value = dtc_code_to_u24(code).expect("valid DTC code");
             assert_eq!(value & 0xFF, 0, "failure type byte must stay 0x00");
             assert_eq!(code_from_u24(value), code);
@@ -1445,7 +1447,10 @@ mod standard_dtc_layout_tests {
         let store = new_dtc_store(vec![entry("P0128", 0x09), entry("P0300", 0x09)]);
         let mut uds = make_uds_server("ECM", store.clone(), 65.0);
 
-        assert_eq!(uds.process_request(&[0x14, 0x01, 0x28, 0x00]), Some(vec![0x54]));
+        assert_eq!(
+            uds.process_request(&[0x14, 0x01, 0x28, 0x00]),
+            Some(vec![0x54])
+        );
         assert_eq!(
             uds.process_request(&[0x19, 0x02, 0x08]),
             Some(vec![0x59, 0x02, 0xFF, 0x03, 0x00, 0x00, 0x09])
@@ -1457,13 +1462,23 @@ mod standard_dtc_layout_tests {
         );
         assert_eq!(store.lock().expect("lock").len(), 1);
 
-        assert_eq!(uds.process_request(&[0x14, 0xFF, 0xFF, 0xFF]), Some(vec![0x54]));
+        assert_eq!(
+            uds.process_request(&[0x14, 0xFF, 0xFF, 0xFF]),
+            Some(vec![0x54])
+        );
         assert!(store.lock().expect("lock").is_empty());
     }
 
     #[test]
     fn uds_reports_vehicle_speed_as_whole_km_per_hour() {
-        for (speed, byte) in [(65.0, 0x41), (64.6, 0x41), (64.4, 0x40), (0.0, 0x00), (300.0, 0xFF), (-5.0, 0x00)] {
+        for (speed, byte) in [
+            (65.0, 0x41),
+            (64.6, 0x41),
+            (64.4, 0x40),
+            (0.0, 0x00),
+            (300.0, 0xFF),
+            (-5.0, 0x00),
+        ] {
             let mut uds = make_uds_server("ECM", new_dtc_store(Vec::new()), speed);
             assert_eq!(
                 uds.process_request(&[0x22, 0xF4, 0x0D]),
