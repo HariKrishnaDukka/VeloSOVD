@@ -49,7 +49,8 @@ start_rear() {
 }
 start_central() {
     alive central && { echo "central already running"; return; }
-    svc central sdv-central-ns SDV_TOPOLOGY="$T" SDV_TLS_CLIENT_CA_CERT="$P/client-ca/ca.crt" \
+    svc central sdv-central-ns SDV_TOPOLOGY="$T" SDV_DIAGNOSTIC_DATA="$ROOT/platform/config/diagnostic-data.toml" \
+        SDV_TLS_CLIENT_CA_CERT="$P/client-ca/ca.crt" \
         SDV_TLS_SERVER_CERT="$P/central/central-server.crt" SDV_TLS_SERVER_KEY="$P/central/central-server.key" \
         SDV_TLS_SERVER_CA_CERT="$P/server-ca/ca.crt" SDV_TLS_CLIENT_CERT="$P/central/central-client.crt" \
         SDV_TLS_CLIENT_KEY="$P/central/central-client.key" SDV_TOKEN_PUBLIC_KEY="$P/auth/token-signing.pub" \
