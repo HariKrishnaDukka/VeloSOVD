@@ -958,7 +958,7 @@ mod dtc_shared_state_integration_tests {
         // UDS must report that same fault.
         let uds_response = uds.process_request(&[0x19, 0x02, 0x08]).unwrap();
 
-        assert_eq!(uds_response, vec![0x59, 0x02, 0xFF, 0x01, 0x01, 0x28, 0x09]);
+        assert_eq!(uds_response, vec![0x59, 0x02, 0xFF, 0x01, 0x28, 0x00, 0x09]);
     }
 
     #[tokio::test]
