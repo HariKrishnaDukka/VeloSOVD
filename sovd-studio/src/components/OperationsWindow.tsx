@@ -12,6 +12,7 @@ import { api } from "../services/api";
 import { studio, type OperationInfo } from "../services/studio";
 import { describe, inTauri, notifySessionLost } from "../services/transport";
 import type { Ecu } from "../types";
+import { selectEcu, selectedEcu, useSelectedEcu } from "../shell/selection";
 
 const ExecutionSchema = z.object({
   execution_id: z.string(),
@@ -54,7 +55,7 @@ function StateCell({ status }: { status: string }) {
 
 export default function OperationsWindow({ api: panelApi }: IDockviewPanelProps) {
   const [ecus, setEcus] = useState<Ecu[]>([]);
-  const [ecuId, setEcuId] = useState("");
+  const ecuId = useSelectedEcu();
   const [ops, setOps] = useState<OperationInfo[]>([]);
   const [opId, setOpId] = useState("");
   const [history, setHistory] = useState<Execution[]>([]);
@@ -74,6 +75,15 @@ export default function OperationsWindow({ api: panelApi }: IDockviewPanelProps)
     setRunningId(id);
   };
 
+  // A different ECU (chosen here or in another window) starts with a clean window.
+  useEffect(() => {
+    setOps([]);
+    setOpId("");
+    setHistory([]);
+    running.current = null;
+    setRunningId(null);
+  }, [ecuId]);
+
   // Poll only while this window is the visible tab.
   useEffect(() => {
     const sub = panelApi.onDidVisibilityChange((e) => setVisible(e.isVisible));
@@ -88,7 +98,7 @@ export default function OperationsWindow({ api: panelApi }: IDockviewPanelProps)
       .ecus()
       .then((list) => {
         setEcus(list);
-        setEcuId((old) => old || (list.find((e) => e.id === "ECM") ?? list[0])?.id || "");
+        if (!selectedEcu()) selectEcu((list.find((e) => e.id === "ECM") ?? list[0])?.id ?? "");
       })
       .catch((e) => setError(describe(e)));
   }, []);
@@ -182,13 +192,7 @@ export default function OperationsWindow({ api: panelApi }: IDockviewPanelProps)
             ECU
             <select
               value={ecuId}
-              onChange={(e) => {
-                setEcuId(e.target.value);
-                setOps([]);
-                setOpId("");
-                setHistory([]);
-                track(null);
-              }}
+              onChange={(e) => selectEcu(e.target.value)}
               className="h-9 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-slate-100"
             >
               {ecus.map((e) => (
