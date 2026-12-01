@@ -1,6 +1,6 @@
 //! HTTP route table.
 
-use crate::{api_error::*, models::*, state::*, zonal_client::*};
+use crate::{api_error::*, backend::EcuBackend, models::*, state::*, zonal_client::*};
 use axum::{
     Router,
     routing::{get, post},

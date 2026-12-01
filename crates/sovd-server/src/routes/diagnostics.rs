@@ -20,25 +20,12 @@ pub(crate) async fn diagnostic_request(
         payload_hex: normalized_payload,
     };
 
-    let url = resolve_ecu_url(&state, &id)?;
-    let response = state
-        .client
-        .post(format!("{url}/diagnostics/requests"))
-        .json(&normalized_request)
-        .send()
+    let concrete = state.backend();
+    let backend: &dyn EcuBackend = &concrete;
+    let result = backend
+        .request(&id, &normalized_request)
         .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-    if !response.status().is_success() {
-        return Err(
-            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
-        );
-    }
-
-    let result = response
-        .json::<UdsDiagnosticResponse>()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|error| error.status())?;
 
     Ok(Json(result))
 }

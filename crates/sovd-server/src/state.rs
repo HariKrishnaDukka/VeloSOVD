@@ -1,11 +1,12 @@
 //! Shared application state and ECU address resolution.
 
+use crate::backend::ZonalHttpBackend;
 use crate::execution::manager::ExecutionManager;
 use axum::http::StatusCode;
 use reqwest::Client;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
-use vehicle_topology::{Ecu, VehicleTopology};
+use vehicle_topology::VehicleTopology;
 
 pub(crate) const EXECUTION_HISTORY_CAPACITY: usize = 128;
 
@@ -18,23 +19,22 @@ pub(crate) struct AppState {
     pub(crate) execution_manager: Arc<OnceCell<ExecutionManager>>,
 }
 
+impl AppState {
+    /// The ECU backend in use. Today the only one is the zonal HTTP path; the routes use it
+    /// through the `EcuBackend` trait and do not depend on that.
+    pub(crate) fn backend(&self) -> ZonalHttpBackend<'_> {
+        ZonalHttpBackend::new(
+            &self.client,
+            &self.topology,
+            self.zonal_scheme,
+            self.zonal_http_port,
+        )
+    }
+}
+
 pub(crate) fn resolve_ecu_url(state: &AppState, ecu_id: &str) -> Result<String, StatusCode> {
-    let ecu: &Ecu = state
-        .topology
-        .ecus
-        .iter()
-        .find(|ecu| ecu.id == ecu_id)
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    let zone = state
-        .topology
-        .zones
-        .iter()
-        .find(|zone| zone.id == ecu.zone)
-        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(format!(
-        "{}://{}:{}/ecus/{}",
-        state.zonal_scheme, zone.zonal_ip, state.zonal_http_port, ecu.id
-    ))
+    state
+        .backend()
+        .ecu_url(ecu_id)
+        .map_err(|error| error.status())
 }
