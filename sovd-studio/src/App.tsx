@@ -1,6 +1,7 @@
 import DiagnosticConsole from "./components/DiagnosticConsole";
 import SovdExplorer from "./components/SovdExplorer";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { DockviewPanelApi } from "dockview-react";
 import {
   Activity, AlertTriangle, CarFront, CheckCircle2, Cpu, Gauge,
   LayoutDashboard, RefreshCw, Server, ShieldCheck, Terminal, Trash2, Wifi,
@@ -16,7 +17,7 @@ import type { Ecu, Fault, DiagnosticValue } from "./types";
 type Page = "overview" | "ecus" | "diagnostics" | "explorer";
 const zone = (id: string) => ["ECM", "LIGHTING", "DOOR"].includes(id) ? "FRONT" : "REAR";
 
-export default function App() {
+export default function App({ panelApi }: { panelApi?: DockviewPanelApi }) {
   const [page, setPage] = useState<Page>("overview");
   const [ecus, setEcus] = useState<Ecu[]>([]);
   const [selected, setSelected] = useState("ECM");
@@ -28,6 +29,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [updated, setUpdated] = useState("");
   const [pollMs, setPollMs] = useState(5000);
+  const [visible, setVisible] = useState(panelApi?.isVisible ?? true);
 
   const ecu = useMemo(() => ecus.find(x => x.id === selected), [ecus, selected]);
   const online = ecus.filter(x => x.status.toLowerCase() === "online").length;
@@ -67,18 +69,27 @@ export default function App() {
     void studio.pollIntervalMs().then(setPollMs).catch(() => undefined);
   }, []);
 
+  // Poll only while the Vehicle tab is the visible one (it used to poll while hidden).
   useEffect(() => {
+    if (!panelApi) return;
+    const sub = panelApi.onDidVisibilityChange((e) => setVisible(e.isVisible));
+    return () => sub.dispose();
+  }, [panelApi]);
+
+  useEffect(() => {
+    if (!visible) return;
     void loadEcus();
     const timer = window.setInterval(() => void loadEcus(), pollMs);
     return () => window.clearInterval(timer);
-  }, [loadEcus, pollMs]);
+  }, [loadEcus, pollMs, visible]);
 
   useEffect(() => {
+    if (!visible) return;
     setHistory([]);
     void loadDetails(selected);
     const timer = window.setInterval(() => void loadDetails(selected), pollMs);
     return () => window.clearInterval(timer);
-  }, [selected, loadDetails, pollMs]);
+  }, [selected, loadDetails, pollMs, visible]);
 
   async function clearFaults() {
     if (!ecu || !window.confirm(`Clear stored faults for ${ecu.id}?`)) return;

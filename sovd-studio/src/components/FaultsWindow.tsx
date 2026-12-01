@@ -11,6 +11,7 @@ import { api } from "../services/api";
 import { studio, type StatusBit } from "../services/studio";
 import { describe, inTauri, notifySessionLost } from "../services/transport";
 import { FaultSchema, type Ecu } from "../types";
+import { selectEcu, selectedEcu, useSelectedEcu } from "../shell/selection";
 
 // Central also sends the raw ISO 14229 status byte; the older FaultSchema ignores it.
 const FaultRowSchema = FaultSchema.extend({ status: z.number().int().min(0).max(255) });
@@ -19,11 +20,17 @@ type Filter = "all" | "active" | "stored";
 
 const hex = (n: number) => `0x${n.toString(16).toUpperCase().padStart(2, "0")}`;
 const bin = (n: number) => n.toString(2).padStart(8, "0").replace(/(\d{4})(\d{4})/, "$1 $2");
+// Long camel-case bit names may wrap at their capital letters.
+const breakable = (name: string) =>
+  name
+    .replace(/([a-z])([A-Z])/g, "$1|$2")
+    .split("|")
+    .flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export default function FaultsWindow({ api: panelApi }: IDockviewPanelProps) {
   const [ecus, setEcus] = useState<Ecu[]>([]);
-  const [ecuId, setEcuId] = useState("");
+  const ecuId = useSelectedEcu();
   const [faults, setFaults] = useState<FaultRow[]>([]);
   const [bits, setBits] = useState<Record<number, StatusBit[]>>({});
   const [filter, setFilter] = useState<Filter>("all");
@@ -39,6 +46,12 @@ export default function FaultsWindow({ api: panelApi }: IDockviewPanelProps) {
   const [typed, setTyped] = useState("");
   const decoded = useRef<Record<number, StatusBit[]>>({});
 
+  // A different ECU (chosen here or in another window) starts with an empty list.
+  useEffect(() => {
+    setSelected(null);
+    setFaults([]);
+  }, [ecuId]);
+
   // Poll only while this window is the visible tab.
   useEffect(() => {
     const sub = panelApi.onDidVisibilityChange((e) => setVisible(e.isVisible));
@@ -53,7 +66,7 @@ export default function FaultsWindow({ api: panelApi }: IDockviewPanelProps) {
       .ecus()
       .then((list) => {
         setEcus(list);
-        setEcuId((old) => old || (list.find((e) => e.id === "ECM") ?? list[0])?.id || "");
+        if (!selectedEcu()) selectEcu((list.find((e) => e.id === "ECM") ?? list[0])?.id ?? "");
       })
       .catch((e) => setError(describe(e)));
   }, []);
@@ -143,11 +156,7 @@ export default function FaultsWindow({ api: panelApi }: IDockviewPanelProps) {
                 ECU
                 <select
                   value={ecuId}
-                  onChange={(e) => {
-                    setEcuId(e.target.value);
-                    setSelected(null);
-                    setFaults([]);
-                  }}
+                  onChange={(e) => selectEcu(e.target.value)}
                   className="h-9 min-w-[230px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-slate-100"
                 >
                   {ecus.map((e) => (
@@ -270,7 +279,7 @@ export default function FaultsWindow({ api: panelApi }: IDockviewPanelProps) {
                   <div key={b.bit} className="flex items-center gap-2.5 border-b border-slate-800 px-2.5 py-[7px] text-xs last:border-b-0">
                     <span className={`h-3 w-3 shrink-0 rounded-[3px] border-2 border-cyan-400 ${b.set ? "bg-cyan-400" : ""}`} />
                     <span className="w-[38px] shrink-0 whitespace-nowrap text-slate-400">bit {b.bit}</span>
-                    <span className="min-w-0 flex-1 break-words text-[11px]">{b.name}</span>
+                    <span className="min-w-0 flex-1 text-[11px]">{breakable(b.name)}</span>
                     <span className={`w-9 shrink-0 text-right font-semibold ${b.set ? "text-slate-100" : "text-slate-400"}`}>{b.set ? "set" : "clear"}</span>
                   </div>
                 ))}
