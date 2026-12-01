@@ -64,3 +64,17 @@ cd sovd-studio && cargo tauri build       # .deb and AppImage in src-tauri/targe
 
     tools/verify_all.sh                  # fmt + clippy (root, src-tauri), tests, sovd-server gate (86 passed), traceability
     python3 tools/check_dep_age.py       # 14-day rule over every npm lock entry and every src-tauri crate (needs network; first run ~7 min)
+
+## M3 windows: Explorer, Faults, Operations
+
+Three dockable windows sit next to Vehicle and SOVD Explorer (the older request workbench).
+
+- **Explorer:** zones, ECUs and per ECU the data, faults and operations central lists. Read only. The ECU you pick is shared with the other two windows. Engineers also see a dashed Raw UDS placeholder until M4.
+- **Faults:** the faults of one ECU with the DTC status byte and its 8 decoded bits; Technician and above can clear one fault or all after typing the ECU id. The list is read again from central after a clear.
+- **Operations:** the operations of one ECU with the capabilities central publishes; Technician and above can start one after a confirmation. History comes from the `/api` list. Stop is offered only for an operation that declares it (none does today).
+
+All three poll at one interval (5 s, `studio-core::polling`) and only while their tab is visible. Viewers see a read-only note instead of the controls. Central enforces every rule again (HTTP 403).
+
+`tools/dev_stack.sh up|status|front|down` starts and stops the whole local stack (network, ECUs, central, auth-service, tunnels); `front` restarts the FRONT ECU, which brings back its simulated fault.
+
+Evidence: `docs/evidence/2026-12-01-m3-studio-faults-ops.md`. Known limitations: `docs/sovd_deviations.md` section 13.
