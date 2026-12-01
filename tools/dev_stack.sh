@@ -106,7 +106,7 @@ down)
     echo "stack stopped"
     ;;
 *)
-    sed -n 2,10p "${BASH_SOURCE[0]}"
+    sed -n 2,11p "${BASH_SOURCE[0]}"
     exit 2
     ;;
 esac
