@@ -1,0 +1,36 @@
+# How the SOVD server reads UDS answers (M4 step 2b).
+#
+# UDS carries a fault as three bytes and a data value as raw bytes. It has no descriptions
+# and no names. This file supplies what the server needs to turn them into SOVD values.
+# The ECU side does not read this file.
+
+# DTC byte layout per ECU. "default" applies to every ECU without its own entry.
+#   sae-j2012: the five-character code (for example P0128) from the three-byte layout of
+#              ISO 15031-6; a failure type byte other than 0x00 is appended as "-1A".
+#   raw-hex:   the three bytes as six hex digits (012800), for an ECU with another layout.
+[ecu.default]
+dtc_layout = "sae-j2012"
+
+# Fault descriptions by code. A code that is not listed gets "No description configured".
+[[dtc]]
+code = "P0128"
+description = "Coolant thermostat temperature below threshold"
+
+[[dtc]]
+code = "B1000"
+description = "Body control configuration fault"
+
+# Data values read with UDS ReadDataByIdentifier (0x22).
+#   id:     the SOVD resource id (/api/ecus/{ecu}/data/{id})
+#   name:   the name of the value in the answer
+#   did:    the UDS data identifier
+#   bytes:  length of the raw value, 1 to 4 bytes, big endian, unsigned
+#   scale, offset: value = raw * scale + offset
+[[data]]
+id = "vehicle-speed"
+name = "vehicle_speed"
+did = 0xF40D
+bytes = 1
+scale = 1.0
+offset = 0.0
+unit = "km/h"
