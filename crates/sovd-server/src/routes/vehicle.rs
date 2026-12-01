@@ -115,7 +115,10 @@ pub(crate) async fn ecu_info(
 ) -> Result<Json<EcuInfo>, StatusCode> {
     let concrete = state.backend();
     let backend: &dyn EcuBackend = &concrete;
-    let info = backend.ecu_info(&id).await.map_err(|error| error.status())?;
+    let info = backend
+        .ecu_info(&id)
+        .await
+        .map_err(|error| error.status())?;
 
     Ok(Json(info))
 }

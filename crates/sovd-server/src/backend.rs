@@ -48,7 +48,8 @@ impl BackendError {
 }
 
 /// A boxed future so the interface can be used as `&dyn EcuBackend`.
-pub(crate) type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, BackendError>> + Send + 'a>>;
+pub(crate) type BackendFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, BackendError>> + Send + 'a>>;
 
 pub(crate) trait EcuBackend: Send + Sync {
     /// Every ECU the backend can see, in no particular order.
@@ -74,8 +75,18 @@ pub(crate) struct ZonalHttpBackend<'a> {
 }
 
 impl<'a> ZonalHttpBackend<'a> {
-    pub(crate) fn new(client: &'a Client, topology: &'a VehicleTopology, scheme: &'static str, port: u16) -> Self {
-        Self { client, topology, scheme, port }
+    pub(crate) fn new(
+        client: &'a Client,
+        topology: &'a VehicleTopology,
+        scheme: &'static str,
+        port: u16,
+    ) -> Self {
+        Self {
+            client,
+            topology,
+            scheme,
+            port,
+        }
     }
 
     /// `scheme://zonal-ip:port/ecus/<id>` for one ECU.
@@ -92,7 +103,10 @@ impl<'a> ZonalHttpBackend<'a> {
             .iter()
             .find(|zone| zone.id == ecu.zone)
             .ok_or(BackendError::Misconfigured)?;
-        Ok(format!("{}://{}:{}/ecus/{}", self.scheme, zone.zonal_ip, self.port, ecu.id))
+        Ok(format!(
+            "{}://{}:{}/ecus/{}",
+            self.scheme, zone.zonal_ip, self.port, ecu.id
+        ))
     }
 }
 
@@ -131,7 +145,10 @@ impl EcuBackend for ZonalHttpBackend<'_> {
                 .map_err(|_| BackendError::Unreachable)?
                 .error_for_status()
                 .map_err(|_| BackendError::Unreachable)?;
-            response.json::<EcuInfo>().await.map_err(|_| BackendError::Malformed)
+            response
+                .json::<EcuInfo>()
+                .await
+                .map_err(|_| BackendError::Malformed)
         })
     }
 
@@ -166,14 +183,18 @@ mod tests {
     use std::path::PathBuf;
 
     fn topology() -> VehicleTopology {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../platform/config/vehicle-topology.toml");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../platform/config/vehicle-topology.toml");
         VehicleTopology::load(&path).expect("Test topology must load")
     }
 
     #[test]
     fn error_status_mapping_is_unchanged() {
         assert_eq!(BackendError::UnknownEcu.status(), StatusCode::NOT_FOUND);
-        assert_eq!(BackendError::Misconfigured.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            BackendError::Misconfigured.status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
         assert_eq!(BackendError::Unreachable.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(BackendError::Malformed.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(BackendError::Upstream(403).status(), StatusCode::FORBIDDEN);
@@ -187,8 +208,16 @@ mod tests {
         let topology = topology();
         let client = Client::new();
         let backend = ZonalHttpBackend::new(&client, &topology, "https", 9001);
-        let ecm = topology.ecus.iter().find(|e| e.id == "ECM").expect("ECM in test topology");
-        let zone = topology.zones.iter().find(|z| z.id == ecm.zone).expect("zone of ECM");
+        let ecm = topology
+            .ecus
+            .iter()
+            .find(|e| e.id == "ECM")
+            .expect("ECM in test topology");
+        let zone = topology
+            .zones
+            .iter()
+            .find(|z| z.id == ecm.zone)
+            .expect("zone of ECM");
         assert_eq!(
             backend.ecu_url("ECM").expect("known ECU"),
             format!("https://{}:9001/ecus/ECM", zone.zonal_ip)
@@ -206,7 +235,13 @@ mod tests {
         let request = UdsDiagnosticRequest {
             payload_hex: "22F190".to_string(),
         };
-        assert_eq!(backend.ecu_info("NOPE").await.unwrap_err(), BackendError::UnknownEcu);
-        assert_eq!(backend.request("NOPE", &request).await.unwrap_err(), BackendError::UnknownEcu);
+        assert_eq!(
+            backend.ecu_info("NOPE").await.unwrap_err(),
+            BackendError::UnknownEcu
+        );
+        assert_eq!(
+            backend.request("NOPE", &request).await.unwrap_err(),
+            BackendError::UnknownEcu
+        );
     }
 }

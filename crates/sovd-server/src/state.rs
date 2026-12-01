@@ -23,10 +23,18 @@ impl AppState {
     /// The ECU backend in use. Today the only one is the zonal HTTP path; the routes use it
     /// through the `EcuBackend` trait and do not depend on that.
     pub(crate) fn backend(&self) -> ZonalHttpBackend<'_> {
-        ZonalHttpBackend::new(&self.client, &self.topology, self.zonal_scheme, self.zonal_http_port)
+        ZonalHttpBackend::new(
+            &self.client,
+            &self.topology,
+            self.zonal_scheme,
+            self.zonal_http_port,
+        )
     }
 }
 
 pub(crate) fn resolve_ecu_url(state: &AppState, ecu_id: &str) -> Result<String, StatusCode> {
-    state.backend().ecu_url(ecu_id).map_err(|error| error.status())
+    state
+        .backend()
+        .ecu_url(ecu_id)
+        .map_err(|error| error.status())
 }
