@@ -34,7 +34,9 @@ pub struct DidEntry {
 /// One diagnostic trouble code and its UDS status byte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DtcEntry {
-    /// Three-byte ISO 14229 DTC value, stored in the low 24 bits.
+    /// Three-byte DTC value in the SAE J2012 / ISO 15031-6 layout used with the ISO 14229 DTC
+    /// services (high byte: system and first two digits, middle byte: last two digits, low byte:
+    /// failure type), stored in the low 24 bits.
     pub dtc: u32,
     /// Human-readable code used by the virtual ECU HTTP API (for example P0128).
     pub code: String,

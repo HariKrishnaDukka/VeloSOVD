@@ -463,7 +463,17 @@ fn make_ecu_from_topology(ecu: &Ecu) -> EcuState {
     make_ecu(&ecu.id, &ecu.name, &ecu.domain, speed, fault)
 }
 
-/// Convert a five-character SAE DTC (for example P0128) to its 24-bit value.
+/// Convert a five-character SAE J2012 code (for example P0128) to the three-byte DTC value
+/// used on the UDS side, in the layout of ISO 15031-6 / SAE J2012 as carried by the
+/// ISO 14229-1 DTC services:
+///
+/// - high byte: system in bits 7-6 (P = 0, C = 1, B = 2, U = 3), first digit (0 to 3) in
+///   bits 5-4, second digit in bits 3-0;
+/// - middle byte: third digit in the high nibble, fourth digit in the low nibble;
+/// - low byte: failure type byte, always 0x00 here (no failure-type-specific DTCs).
+///
+/// Example: P0128 is 0x01 0x28 0x00. This layout was written from the commonly published
+/// description and has not been checked against the text of the standards.
 fn dtc_code_to_u24(code: &str) -> Option<u32> {
     let bytes = code.as_bytes();
     if bytes.len() != 5 {
@@ -476,17 +486,26 @@ fn dtc_code_to_u24(code: &str) -> Option<u32> {
         b'U' => 3_u32,
         _ => return None,
     };
-    let digits = std::str::from_utf8(&bytes[1..]).ok()?;
-    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let digit = |byte: u8| (byte as char).to_digit(16);
+    let first = digit(bytes[1])?;
+    if first > 3 {
         return None;
     }
-    let second_digit = (digits.as_bytes()[1] - b'0') as u32;
-    let numeric_code = u32::from_str_radix(digits, 16).ok()?;
-    Some((system << 22) | (second_digit << 16) | numeric_code)
+    let (second, third, fourth) = (digit(bytes[2])?, digit(bytes[3])?, digit(bytes[4])?);
+    Some((system << 22) | (first << 20) | (second << 16) | (third << 12) | (fourth << 8))
+}
+
+/// Vehicle speed as an OBD-II style data identifier (PID 0x0D mapped into the 0xF4xx range):
+/// one byte, whole km/h. The HTTP value keeps its decimals; the UDS value is rounded and
+/// limited to 0..=255. The value is the one the ECU was started with.
+const DID_VEHICLE_SPEED: u16 = 0xF40D;
+
+fn speed_did_value(speed_kmh: f64) -> u8 {
+    speed_kmh.round().clamp(0.0, 255.0) as u8
 }
 
 /// Each ECU has an independent UDS session and a shared HTTP/UDS DTC store.
-fn make_uds_server(ecu_id: &str, dtcs: DtcStore) -> UdsServer {
+fn make_uds_server(ecu_id: &str, dtcs: DtcStore, speed_kmh: f64) -> UdsServer {
     let mut server = UdsServer::with_dtc_store(dtcs);
 
     server.register_did(DidEntry {
@@ -501,6 +520,12 @@ fn make_uds_server(ecu_id: &str, dtcs: DtcStore) -> UdsServer {
         identifier: 0xF187,
         data: software_version.into_bytes(),
         allowed_sessions: vec![UdsSession::Extended],
+    });
+
+    server.register_did(DidEntry {
+        identifier: DID_VEHICLE_SPEED,
+        data: vec![speed_did_value(speed_kmh)],
+        allowed_sessions: vec![UdsSession::Default, UdsSession::Extended],
     });
 
     server
@@ -632,11 +657,12 @@ async fn main() {
         let rx_id = u32::from(ecu.can_request_id);
         let tx_id = u32::from(ecu.can_response_id);
 
-        let ecu_dtcs = {
+        let (ecu_dtcs, ecu_speed) = {
             let ecus = registry.read().await;
-            Arc::clone(&ecus.get(&ecu_id).expect("selected ECU must exist").dtcs)
+            let state = ecus.get(&ecu_id).expect("selected ECU must exist");
+            (Arc::clone(&state.dtcs), state.speed)
         };
-        let uds_server = make_uds_server(&ecu_id, ecu_dtcs);
+        let uds_server = make_uds_server(&ecu_id, ecu_dtcs, ecu_speed);
         let (dispatcher, actor_thread) =
             spawn_uds_dispatcher(ecu_id.clone(), uds_server, DEFAULT_UDS_QUEUE_CAPACITY);
         uds_actor_threads.push((ecu_id.clone(), actor_thread));
@@ -801,7 +827,7 @@ mod tests {
 
     #[test]
     fn converts_sae_powertrain_dtc() {
-        assert_eq!(dtc_code_to_u24("P0128"), Some(0x010128));
+        assert_eq!(dtc_code_to_u24("P0128"), Some(0x012800));
     }
 
     #[test]
@@ -900,7 +926,7 @@ mod dtc_shared_state_integration_tests {
     fn test_dispatcher(
         dtcs: DtcStore,
     ) -> (DiagnosticDispatcherRegistry, std::thread::JoinHandle<()>) {
-        let server = make_uds_server("ECM", dtcs);
+        let server = make_uds_server("ECM", dtcs, 65.0);
         let (dispatcher, actor) =
             spawn_uds_dispatcher("ECM".to_string(), server, DEFAULT_UDS_QUEUE_CAPACITY);
         let mut dispatchers = HashMap::new();
@@ -918,7 +944,7 @@ mod dtc_shared_state_integration_tests {
             ecus.get("ECM").unwrap().dtcs.clone()
         };
 
-        let mut uds = make_uds_server("ECM", dtcs);
+        let mut uds = make_uds_server("ECM", dtcs, 65.0);
 
         // HTTP must report the initial fault.
         let http_response = read_faults(State(registry.clone()), Path("ECM".to_string()))
@@ -982,7 +1008,7 @@ mod dtc_shared_state_integration_tests {
             ecus.get("ECM").unwrap().dtcs.clone()
         };
 
-        let mut uds = make_uds_server("ECM", dtcs);
+        let mut uds = make_uds_server("ECM", dtcs, 65.0);
 
         let response = delete_fault(
             State(registry.clone()),
@@ -1027,7 +1053,7 @@ mod dtc_shared_state_integration_tests {
         }
 
         // Create the UDS server using the same DTC store.
-        let mut uds = make_uds_server("ECM", dtcs.clone());
+        let mut uds = make_uds_server("ECM", dtcs.clone(), 65.0);
 
         // Delete only P0128 through the HTTP handler.
         let response = delete_fault(
@@ -1193,7 +1219,7 @@ mod dtc_shared_state_integration_tests {
             ecus.get("ECM").unwrap().dtcs.clone()
         };
 
-        let mut uds = make_uds_server("ECM", dtcs);
+        let mut uds = make_uds_server("ECM", dtcs, 65.0);
 
         let uds_clear_response = uds.process_request(&[0x14, 0xFF, 0xFF, 0xFF]).unwrap();
 
@@ -1229,7 +1255,7 @@ mod doip_real_uds_integration_tests {
     #[tokio::test]
     async fn doip_reads_vin_through_production_uds_dispatcher() {
         // Create the same UDS server used by the virtual ECU.
-        let uds_server = make_uds_server("VIN_TEST", new_dtc_store(Vec::new()));
+        let uds_server = make_uds_server("VIN_TEST", new_dtc_store(Vec::new()), 65.0);
 
         // Run UDS processing on its dedicated blocking OS thread.
         let (dispatcher, actor) = spawn_uds_dispatcher(
@@ -1347,5 +1373,103 @@ mod doip_real_uds_integration_tests {
         drop(dispatcher);
 
         actor.join().expect("UDS dispatcher thread panicked");
+    }
+}
+
+#[cfg(test)]
+mod standard_dtc_layout_tests {
+    use super::*;
+
+    /// Inverse of `dtc_code_to_u24`, for the tests only.
+    fn code_from_u24(value: u32) -> String {
+        let system = match (value >> 22) & 0x3 {
+            0 => 'P',
+            1 => 'C',
+            2 => 'B',
+            _ => 'U',
+        };
+        format!(
+            "{system}{:X}{:X}{:X}{:X}",
+            (value >> 20) & 0x3,
+            (value >> 16) & 0xF,
+            (value >> 12) & 0xF,
+            (value >> 8) & 0xF
+        )
+    }
+
+    fn entry(code: &str, status: u8) -> DtcEntry {
+        DtcEntry {
+            dtc: dtc_code_to_u24(code).expect("valid DTC code"),
+            code: code.to_string(),
+            description: "test".to_string(),
+            status,
+        }
+    }
+
+    #[test]
+    fn dtc_value_uses_the_standard_three_byte_layout() {
+        // high byte: system (bits 7-6), first digit (bits 5-4), second digit (bits 3-0);
+        // middle byte: third and fourth digit; low byte: failure type byte (0x00 here).
+        assert_eq!(dtc_code_to_u24("P0128"), Some(0x01_28_00));
+        assert_eq!(dtc_code_to_u24("P0300"), Some(0x03_00_00));
+        assert_eq!(dtc_code_to_u24("C0123"), Some(0x41_23_00));
+        assert_eq!(dtc_code_to_u24("B1A2F"), Some(0x9A_2F_00));
+        assert_eq!(dtc_code_to_u24("U3FFF"), Some(0xFF_FF_00));
+        // the first digit is 0 to 3 only; every digit must be hexadecimal
+        assert_eq!(dtc_code_to_u24("P4000"), None);
+        assert_eq!(dtc_code_to_u24("P012G"), None);
+        assert_eq!(dtc_code_to_u24("p0128"), None);
+    }
+
+    #[test]
+    fn dtc_value_round_trips() {
+        for code in ["P0128", "P0300", "C0123", "B1A2F", "U3FFF", "P2000", "U0000"] {
+            let value = dtc_code_to_u24(code).expect("valid DTC code");
+            assert_eq!(value & 0xFF, 0, "failure type byte must stay 0x00");
+            assert_eq!(code_from_u24(value), code);
+        }
+    }
+
+    #[test]
+    fn uds_reports_dtcs_in_the_standard_layout() {
+        let store = new_dtc_store(vec![entry("P0128", 0x09)]);
+        let mut uds = make_uds_server("ECM", store, 65.0);
+        assert_eq!(
+            uds.process_request(&[0x19, 0x02, 0x08]),
+            Some(vec![0x59, 0x02, 0xFF, 0x01, 0x28, 0x00, 0x09])
+        );
+    }
+
+    #[test]
+    fn uds_clears_one_dtc_and_keeps_the_other() {
+        let store = new_dtc_store(vec![entry("P0128", 0x09), entry("P0300", 0x09)]);
+        let mut uds = make_uds_server("ECM", store.clone(), 65.0);
+
+        assert_eq!(uds.process_request(&[0x14, 0x01, 0x28, 0x00]), Some(vec![0x54]));
+        assert_eq!(
+            uds.process_request(&[0x19, 0x02, 0x08]),
+            Some(vec![0x59, 0x02, 0xFF, 0x03, 0x00, 0x00, 0x09])
+        );
+        // a DTC that is not stored is not a group this ECU knows
+        assert_eq!(
+            uds.process_request(&[0x14, 0x01, 0x28, 0x00]),
+            Some(vec![0x7F, 0x14, 0x31])
+        );
+        assert_eq!(store.lock().expect("lock").len(), 1);
+
+        assert_eq!(uds.process_request(&[0x14, 0xFF, 0xFF, 0xFF]), Some(vec![0x54]));
+        assert!(store.lock().expect("lock").is_empty());
+    }
+
+    #[test]
+    fn uds_reports_vehicle_speed_as_whole_km_per_hour() {
+        for (speed, byte) in [(65.0, 0x41), (64.6, 0x41), (64.4, 0x40), (0.0, 0x00), (300.0, 0xFF), (-5.0, 0x00)] {
+            let mut uds = make_uds_server("ECM", new_dtc_store(Vec::new()), speed);
+            assert_eq!(
+                uds.process_request(&[0x22, 0xF4, 0x0D]),
+                Some(vec![0x62, 0xF4, 0x0D, byte]),
+                "speed {speed}"
+            );
+        }
     }
 }
