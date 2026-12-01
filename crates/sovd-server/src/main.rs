@@ -20,6 +20,7 @@ mod api_error;
 mod api_tests;
 mod audit;
 mod authz;
+mod backend;
 mod errors;
 pub mod execution;
 mod limits;

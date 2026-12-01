@@ -101,30 +101,9 @@ pub(crate) async fn health(State(state): State<AppState>) -> Json<VehicleHealth>
 pub(crate) async fn list_ecus(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<EcuInfo>>, StatusCode> {
-    let mut result = Vec::new();
-
-    for zone in &state.topology.zones {
-        let url = format!(
-            "{}://{}:{}/ecus",
-            state.zonal_scheme, zone.zonal_ip, state.zonal_http_port
-        );
-
-        let response = state
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| StatusCode::BAD_GATEWAY)?
-            .error_for_status()
-            .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-        let mut zone_ecus = response
-            .json::<Vec<EcuInfo>>()
-            .await
-            .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-        result.append(&mut zone_ecus);
-    }
+    let concrete = state.backend();
+    let backend: &dyn EcuBackend = &concrete;
+    let mut result = backend.list_ecus().await.map_err(|error| error.status())?;
 
     result.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Json(result))
@@ -134,21 +113,9 @@ pub(crate) async fn ecu_info(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<EcuInfo>, StatusCode> {
-    let url = resolve_ecu_url(&state, &id)?;
-
-    let response = state
-        .client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?
-        .error_for_status()
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-    let info = response
-        .json::<EcuInfo>()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let concrete = state.backend();
+    let backend: &dyn EcuBackend = &concrete;
+    let info = backend.ecu_info(&id).await.map_err(|error| error.status())?;
 
     Ok(Json(info))
 }
