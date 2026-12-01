@@ -98,6 +98,22 @@ STU-05: The desktop tool shall keep a request trace without secrets.
 
 STU-06: Licensable features shall be gated through a single license hook.
 
+EXP-01: The desktop tool shall show the DTC status byte of each fault with its decoded status bits.
+
+EXP-02: The desktop tool shall offer fault clearing and operation start or stop only to Technician and above; central shall enforce the same minimum role.
+
+EXP-03: The desktop tool shall require a typed ECU id before clearing faults and shall read the list again from central afterwards.
+
+EXP-04: The desktop tool shall run operations through the /sovd/v1 execution interface and offer Stop only when the operation declares it; central shall publish the capabilities of each operation.
+
+EXP-05: The desktop tool shall restrict the identifiers it places in request paths to letters, digits, underscore and hyphen.
+
+EXP-06: The desktop tool shall use one polling interval for repeated requests to central and poll only windows that are visible.
+
+EXP-07: The desktop tool shall provide a read-only explorer of zones, ECUs and their data, faults and operations.
+
+SIL-01: The central SOVD server shall contain no route or code that creates or injects faults.
+
 SW-01: Both execution APIs shall share one execution store.
 
 SW-02: Every error response shall carry a machine-readable JSON error body.

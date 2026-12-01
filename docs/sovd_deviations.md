@@ -8,7 +8,7 @@ It is an engineering tracking document. It does not reproduce ISO 17978 or the A
 
 The project is a virtual Software-Defined Vehicle (SDV) demonstrator and reference implementation under development. No claim of certification or full standards conformance is made.
 
-The primary SOVD API baseline is ISO 17978-3:2026 Edition 1. The official ISO-hosted OpenAPI package has been obtained and structurally inspected. Full normative review and clause-level API conformance assessment remain pending.
+The working baseline for comparison is ISO 17978-3:2026 Edition 1. SOVD is still at testing and pre-production stage in industry and no settled release is assumed, so this baseline may change and no compliance is claimed. The official ISO-hosted OpenAPI package has been obtained and structurally inspected. Full normative review and clause-level API conformance assessment remain pending.
 
 ASAM SOVD OpenAPI material is retained as a technical comparison reference. It must not be assumed to be normatively equivalent to the ISO specification without verification.
 
@@ -617,7 +617,7 @@ Requirements and evidence: `requirements.csv` rows `PRJ-SEC-*` and `PRJ-SW-*`,
 | DEV-SEC-07 | PRJ-SEC-07 | Audit write failure is logged and the request continues (fail-open) | Unaudited write actions possible when disk is full | Fail-closed for non-GET requests |
 | DEV-SEC-08 | PRJ-SEC-08, PRJ-SEC-09 | Hash chain proves integrity only; root on the HPC can regenerate the whole chain; segments are not signed | Undetected rewrite by a privileged attacker | Sign segments with an HSM-held key or stream to the vehicle SOC |
 | DEV-SEC-10 | PRJ-SEC-10 | No server-stop record after a crash or SIGKILL | Missing stop marker | Treat a start without preceding stop as an unclean-shutdown indicator in log review |
-| DEV-SW-01 | PRJ-SW-01 | Legacy `/api` execution call waits at most 8 s and then returns the current state | Long operations appear `running` on `/api` | Frontend migrates to `/sovd/v1` (ADR-0002) |
+| DEV-SW-01 | PRJ-SW-01 | Legacy `/api` execution call waits at most 8 s and then returns the current state | Long operations appear `running` on `/api` | Studio uses `/sovd/v1` for operations since M3; the Overview Diagnostics page and the browser dev mode still use the legacy call (ADR-0002) |
 | DEV-SW-02 | PRJ-SW-02 | `error_code` values are project-defined | Clients cannot rely on ISO 17978-3 error codes | Map to the ISO 17978-3 error model |
 | DEV-SW-03 | PRJ-SW-03 | Central requires all zones to use the same `zonal_http_port` | Mixed ports rejected at startup | Per-zone URL resolution |
 | DEV-FE-01 | — | Host proxy on 18010 is a TCP forwarder; the browser frontend presents no client certificate to the mTLS-only central server | Frontend cannot reach central in the mTLS deployment | **Resolved for the desktop tool by M2** (Studio core holds the device certificate; see section 12). Browser dev mode remains without access. |
@@ -650,5 +650,20 @@ Requirements: `PRJ-STU-01` … `PRJ-STU-06`. Guide: `docs/STUDIO.md`.
 | DEV-STU-02 | PRJ-STU-04 | Host-to-namespace tunnels (`studio_tunnels.sh`) use socat with sudo; development topology only | Not a deployment design | Real network routing on the target HPC / workshop network |
 | DEV-STU-03 | PRJ-STU-01 | Device private key is an unencrypted PEM file on disk | Key theft copies the device identity | OS keystore or TPM-bound key |
 | DEV-STU-04 | — | Browser dev mode (`npm run dev` without Tauri) has no login | None against mTLS-only central (requests fail); confusing for users | Keep for UI development only; clearly labelled |
-| DEV-STU-05 | PRJ-STU-01 | GUI flows (login screen, docking, status bar) have no automated end-to-end test; the core is unit-tested | UI regressions found late | tauri-driver / WebDriver tests (M4) |
+| DEV-STU-05 | PRJ-STU-01 | GUI flows (login screen, docking, status bar and the M3 Explorer, Faults and Operations windows) have no automated end-to-end test and are checked by manual live runs only; the core is unit-tested. A Selenium test through tauri-driver was prepared and parked (not merged) | UI regressions found late | tauri-driver / WebDriver tests (M4) |
 | DEV-STU-06 | PRJ-STU-04 | TLS pinned-name behaviour has no automated negative test | Regression in verifier wiring | Integration test with a mismatching certificate |
+
+
+## 13. Explorer, Faults and Operations (M3): known limitations
+
+Requirements: `PRJ-EXP-01` … `PRJ-EXP-07`, `PRJ-SIL-01`. Evidence: `docs/evidence/2026-12-01-m3-studio-faults-ops.md`.
+
+| ID | Requirement | Limitation | Risk | Planned resolution |
+|---|---|---|---|---|
+| DEV-EXP-01 | PRJ-EXP-04 | The `capabilities` object on each operation (execute, stop, freeze, reset, status) is a project extension and has not been compared with the baseline; only `clear-faults` exists and it declares execute and status | A client built on the baseline model may ignore the field | Compare with the operation resources of ISO 17978-3 in the clause review |
+| DEV-EXP-02 | PRJ-EXP-04 | `PUT .../executions/{id}` with capability freeze, reset or execute answers 501; only stop is implemented and no operation declares it, so Studio never stops an execution today | An operation cannot be stopped from Studio | Implement per operation when a stoppable executor exists |
+| DEV-EXP-03 | PRJ-EXP-04 | The execution history in Studio comes from the project `/api` list (id, state, time, message); the `/sovd/v1` list returns ids only; no started-by or duration is published | The history does not show who started an execution (the audit log does) | Add the fields to the `/sovd/v1` model or read the audit log |
+| DEV-EXP-04 | PRJ-EXP-02 | Role gating in Studio is cosmetic; central enforces it and derives the role from method and path patterns (DEV-SEC-03) | Studio and central could drift apart | Studio reads the permitted actions from central |
+| DEV-EXP-05 | PRJ-EXP-07 | The raw UDS node in the Explorer is a placeholder; raw UDS stays in the older SOVD Explorer workbench | Two entry points | Replace with the trace and raw UDS window of the next milestone |
+| DEV-EXP-06 | PRJ-EXP-06 | Visibility gating depends on dockview tab events and was not yet measured in a clean idle window | Polling while hidden would add audit noise | Measure; set the initial visibility from the real tab state if needed |
+| DEV-EXP-07 | PRJ-EXP-01 | Fault descriptions come from the ECU side (virtual-ecu) and are not derived from UDS; the status bit names follow commonly published ISO 14229-1 names and were not checked against the standard text | A wrong label if the names differ | Check against the licensed standard; move descriptions to a configuration table with the ECU backend interface |
