@@ -10,9 +10,10 @@ members = [
     "crates/sovd-auth",
     "crates/auth-service",
     "crates/studio-core",
+    "crates/vehicle-panel-core",
 ]
-# Desktop shell: needs webkit2gtk; built in its own CI job.
-exclude = ["sovd-studio/src-tauri"]
+# Desktop shells (Studio, vehicle panel): need webkit2gtk; built in their own CI jobs.
+exclude = ["sovd-studio/src-tauri", "vehicle-panel/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

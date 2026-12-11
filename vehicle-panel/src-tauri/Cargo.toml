@@ -1,0 +1,16 @@
+[package]
+name = "velosovd-vehicle-panel"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "VeloSOVD Vehicle Panel - manual signal and fault injection for the virtual vehicle (desktop shell)"
+
+# Not part of the main workspace: needs webkit2gtk to build (own CI job).
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+vehicle-panel-core = { path = "../../crates/vehicle-panel-core" }

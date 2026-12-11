@@ -54,3 +54,4 @@ scripts/*.backup-*
 
 # M2 Tauri generated schemas (rebuilt by tauri-build)
 sovd-studio/src-tauri/gen/
+vehicle-panel/src-tauri/gen/
