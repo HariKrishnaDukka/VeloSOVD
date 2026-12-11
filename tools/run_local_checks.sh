@@ -530,12 +530,14 @@ run_check "REAR vcan-rear interface is UP" check_vcan_up "$REAR_NS" vcan-rear ||
 
 run_check "start FRONT virtual ECU service" start_service FRONT "$FRONT_NS" "$RUN_DIR/front.log" "$FRONT_PID_FILE" \
     "SDV_ZONE=FRONT" "SDV_TOPOLOGY=$TOPOLOGY" \
+    "SDV_ECU_SIGNALS=$REPO_ROOT/platform/config/ecu-signals.toml" \
     "SDV_TLS_CLIENT_CA_CERT=$CLIENT_CA_CERT" \
     "SDV_TLS_CERT=$FRONT_SERVER_CERT" "SDV_TLS_KEY=$FRONT_SERVER_KEY" \
     "$VIRTUAL_ECU_BIN" || true
 
 run_check "start REAR virtual ECU service" start_service REAR "$REAR_NS" "$RUN_DIR/rear.log" "$REAR_PID_FILE" \
     "SDV_ZONE=REAR" "SDV_TOPOLOGY=$TOPOLOGY" \
+    "SDV_ECU_SIGNALS=$REPO_ROOT/platform/config/ecu-signals.toml" \
     "SDV_TLS_CLIENT_CA_CERT=$CLIENT_CA_CERT" \
     "SDV_TLS_CERT=$REAR_SERVER_CERT" "SDV_TLS_KEY=$REAR_SERVER_KEY" \
     "$VIRTUAL_ECU_BIN" || true
@@ -587,6 +589,7 @@ if [[ "$SERVICES_READY" -eq 1 ]]; then
     fi
     run_check "restart FRONT service after negative case" start_service FRONT "$FRONT_NS" "$RUN_DIR/front.log" "$FRONT_PID_FILE" \
         "SDV_ZONE=FRONT" "SDV_TOPOLOGY=$TOPOLOGY" \
+    "SDV_ECU_SIGNALS=$REPO_ROOT/platform/config/ecu-signals.toml" \
         "SDV_TLS_CLIENT_CA_CERT=$CLIENT_CA_CERT" \
         "SDV_TLS_CERT=$FRONT_SERVER_CERT" "SDV_TLS_KEY=$FRONT_SERVER_KEY" \
         "$VIRTUAL_ECU_BIN" || SERVICES_READY=0
