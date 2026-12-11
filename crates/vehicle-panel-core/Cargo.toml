@@ -1,0 +1,9 @@
+[package]
+name = "vehicle-panel-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Client of the virtual ECU control sockets, for the VeloSOVD vehicle panel"
+
+[dependencies]
+serde.workspace = true

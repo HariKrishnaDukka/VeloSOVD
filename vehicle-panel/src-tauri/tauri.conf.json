@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VeloSOVD Vehicle Panel",
+  "version": "0.1.0",
+  "identifier": "com.velosovd.vehicle-panel",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:5174",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "VeloSOVD Vehicle Panel",
+        "width": 1100,
+        "height": 800,
+        "minWidth": 800,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self' http://127.0.0.1:5174; script-src 'self' http://127.0.0.1:5174 'unsafe-inline'; style-src 'self' http://127.0.0.1:5174 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:5174; connect-src ipc: http://ipc.localhost ws://127.0.0.1:5174 http://127.0.0.1:5174"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

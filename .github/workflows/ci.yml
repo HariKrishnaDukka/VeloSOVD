@@ -66,6 +66,9 @@ jobs:
       - name: Audit Studio desktop (Tauri) dependencies
         run: cargo audit --file sovd-studio/src-tauri/Cargo.lock
 
+      - name: Audit vehicle panel (Tauri) dependencies
+        run: cargo audit --file vehicle-panel/src-tauri/Cargo.lock
+
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
 
@@ -150,6 +153,51 @@ jobs:
 
       - name: Clippy (locked dependencies)
         working-directory: sovd-studio/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  vehicle-panel-desktop:
+    name: Vehicle panel desktop shell (Tauri)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install WebView build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install stable Rust with required components
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vehicle-panel/src-tauri
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vehicle-panel/package-lock.json
+
+      - name: Build frontend bundle embedded by the shell
+        working-directory: vehicle-panel
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      - name: Check formatting
+        working-directory: vehicle-panel/src-tauri
+        run: cargo fmt -- --check
+
+      - name: Clippy (locked dependencies)
+        working-directory: vehicle-panel/src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
   opensovd-models-prototype:
