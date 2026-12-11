@@ -63,6 +63,9 @@ jobs:
       - name: Audit Rust dependencies
         run: cargo audit
 
+      - name: Audit Studio desktop (Tauri) dependencies
+        run: cargo audit --file sovd-studio/src-tauri/Cargo.lock
+
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
 
