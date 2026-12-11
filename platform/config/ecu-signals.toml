@@ -1,0 +1,69 @@
+# Signals and start faults of the virtual ECUs (phase P1). Read by virtual-ecu at startup
+# (environment variable SDV_ECU_SIGNALS). Add a signal here; no code change is needed.
+# The format is described at the top of crates/virtual-ecu/src/signals.rs.
+#
+# Raw bytes are unsigned and big-endian; value = raw * scale + offset.
+# 0xF190 (VIN) and 0xF187 (software version) are provided by the ECU itself.
+# The SOVD server decodes values with its own file, platform/config/diagnostic-data.toml;
+# keep did, bytes, scale and offset of a signal equal in both files.
+
+[[ecu.ECM.signal]]
+name = "vehicle-speed"
+did = 0xF40D
+bytes = 1
+unit = "km/h"
+initial = 65.0
+
+[[ecu.ECM.signal]]
+name = "coolant-temp"
+did = 0xF405
+bytes = 1
+offset = -40.0
+unit = "degC"
+initial = 90.0
+
+[[ecu.ECM.signal]]
+name = "engine-rpm"
+did = 0xF40C
+bytes = 2
+scale = 0.25
+unit = "rpm"
+initial = 800.0
+
+[[ecu.ECM.fault]]
+code = "P0128"
+status = 0x09
+description = "Coolant thermostat temperature below threshold"
+
+[[ecu.BCM.signal]]
+name = "vehicle-speed"
+did = 0xF40D
+bytes = 1
+unit = "km/h"
+initial = 0.0
+
+[[ecu.BCM.fault]]
+code = "B1000"
+status = 0x09
+description = "Body control configuration fault"
+
+[[ecu.LIGHTING.signal]]
+name = "vehicle-speed"
+did = 0xF40D
+bytes = 1
+unit = "km/h"
+initial = 0.0
+
+[[ecu.DOOR.signal]]
+name = "vehicle-speed"
+did = 0xF40D
+bytes = 1
+unit = "km/h"
+initial = 0.0
+
+[[ecu.HVAC.signal]]
+name = "vehicle-speed"
+did = 0xF40D
+bytes = 1
+unit = "km/h"
+initial = 0.0

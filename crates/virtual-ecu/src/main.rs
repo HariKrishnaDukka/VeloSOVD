@@ -1,6 +1,7 @@
 mod control;
 mod doip;
 mod isotp;
+mod signals;
 mod tls_config;
 mod uds_dispatcher;
 
@@ -33,8 +34,12 @@ use vehicle_topology::{Ecu, VehicleTopology};
 #[derive(Clone)]
 struct EcuState {
     info: EcuInfo,
+    /// Value of the `vehicle-speed` signal (0.0 if the ECU has none); the HTTP data route
+    /// of the virtual ECU reads it.
     speed: f64,
     dtcs: DtcStore,
+    /// Current physical value of every configured signal, by name (`ecu-signals.toml`).
+    values: HashMap<String, f64>,
 }
 
 type EcuRegistry = Arc<RwLock<HashMap<String, EcuState>>>;
@@ -446,22 +451,36 @@ fn make_ecu(
         },
         speed,
         dtcs: new_dtc_store(dtcs),
+        values: HashMap::new(),
     }
 }
 
-/// Build the HTTP-visible state using the topology as the ECU inventory.
-/// The sample values and faults are currently simulated.
-fn make_ecu_from_topology(ecu: &Ecu) -> EcuState {
-    let (speed, fault) = match ecu.id.as_str() {
-        "ECM" => (
-            65.0,
-            Some(("P0128", "Coolant thermostat temperature below threshold")),
-        ),
-        "BCM" => (0.0, Some(("B1000", "Body control configuration fault"))),
-        _ => (0.0, None),
-    };
-
-    make_ecu(&ecu.id, &ecu.name, &ecu.domain, speed, fault)
+/// Build the HTTP-visible state: the topology is the ECU inventory, `ecu-signals.toml`
+/// gives the signals and the faults the ECU starts with.
+fn make_ecu_from_config(ecu: &Ecu, config: Option<&signals::EcuSignals>) -> EcuState {
+    let mut state = make_ecu(&ecu.id, &ecu.name, &ecu.domain, 0.0, None);
+    if let Some(config) = config {
+        let faults = config
+            .faults
+            .iter()
+            .map(|fault| DtcEntry {
+                dtc: dtc_code_to_u24(&fault.code).unwrap_or(0),
+                code: fault.code.clone(),
+                description: fault.description.clone(),
+                status: fault.status,
+            })
+            .collect();
+        state.dtcs = new_dtc_store(faults);
+        for signal in &config.signals {
+            state.values.insert(signal.name.clone(), signal.initial);
+        }
+        state.speed = state
+            .values
+            .get(VEHICLE_SPEED_SIGNAL)
+            .copied()
+            .unwrap_or(0.0);
+    }
+    state
 }
 
 /// Convert a five-character SAE J2012 code (for example P0128) to the three-byte DTC value
@@ -496,18 +515,18 @@ fn dtc_code_to_u24(code: &str) -> Option<u32> {
     Some((system << 22) | (first << 20) | (second << 16) | (third << 12) | (fourth << 8))
 }
 
-/// Vehicle speed as an OBD-II style data identifier (PID 0x0D mapped into the 0xF4xx range):
-/// one byte, whole km/h. The HTTP value keeps its decimals; the UDS value is rounded and
-/// limited to 0..=255. The ECU starts with the topology value; the control channel
-/// (`control.rs`) can change it while the ECU runs.
-const DID_VEHICLE_SPEED: u16 = 0xF40D;
+/// Name of the signal that feeds the HTTP data route `vehicle-speed` of the virtual ECU.
+/// Vehicle speed is an OBD-II style data identifier (PID 0x0D mapped to 0xF40D) in the
+/// shipped `ecu-signals.toml`: one byte, whole km/h, so UDS shows 65.0 as 65.
+const VEHICLE_SPEED_SIGNAL: &str = "vehicle-speed";
 
-fn speed_did_value(speed_kmh: f64) -> u8 {
-    speed_kmh.round().clamp(0.0, 255.0) as u8
-}
-
-/// Each ECU has an independent UDS session and a shared HTTP/UDS DTC store.
-fn make_uds_server(ecu_id: &str, dtcs: DtcStore, speed_kmh: f64) -> UdsServer {
+/// Each ECU has an independent UDS session and a shared HTTP/UDS DTC store. The data
+/// identifiers come from the signal table; 0xF190 and 0xF187 are identification data.
+fn make_uds_server_with_signals(
+    ecu_id: &str,
+    dtcs: DtcStore,
+    signals: &[signals::SignalDef],
+) -> UdsServer {
     let mut server = UdsServer::with_dtc_store(dtcs);
 
     server.register_did(DidEntry {
@@ -524,12 +543,28 @@ fn make_uds_server(ecu_id: &str, dtcs: DtcStore, speed_kmh: f64) -> UdsServer {
         allowed_sessions: vec![UdsSession::Extended],
     });
 
+    for signal in signals {
+        server.register_did(DidEntry {
+            identifier: signal.did,
+            data: signal
+                .encode(signal.initial)
+                .expect("signal initial value was validated when the file was read"),
+            allowed_sessions: signal.sessions.clone(),
+        });
+    }
+
+    server
+}
+
+/// Test helper: a server with the vehicle-speed DID 0xF40D, rounded and limited to 0..=255.
+#[cfg(test)]
+fn make_uds_server(ecu_id: &str, dtcs: DtcStore, speed_kmh: f64) -> UdsServer {
+    let mut server = make_uds_server_with_signals(ecu_id, dtcs, &[]);
     server.register_did(DidEntry {
-        identifier: DID_VEHICLE_SPEED,
-        data: vec![speed_did_value(speed_kmh)],
+        identifier: 0xF40D,
+        data: vec![speed_kmh.round().clamp(0.0, 255.0) as u8],
         allowed_sessions: vec![UdsSession::Default, UdsSession::Extended],
     });
-
     server
 }
 
@@ -588,13 +623,32 @@ async fn main() {
     // Build the HTTP ECU registry using only this zone's ECUs.
     let mut initial_ecus = HashMap::new();
 
+    // Signals and start faults come from a file, not from code.
+    let signals_path = std::env::var("SDV_ECU_SIGNALS")
+        .unwrap_or_else(|_| "platform/config/ecu-signals.toml".to_string());
+    let signal_config = signals::load(std::path::Path::new(&signals_path))
+        .unwrap_or_else(|error| panic!("Cannot load the ECU signal table: {error}"));
+    let mut signal_tables: HashMap<String, Vec<signals::SignalDef>> = HashMap::new();
+
     for ecu in &selected_ecus {
         println!(
             "[TOPOLOGY] ECU={} ZONE={} CAN={} RX=0x{:03X} TX=0x{:03X}",
             ecu.id, ecu.zone, ecu.can_interface, ecu.can_request_id, ecu.can_response_id
         );
 
-        initial_ecus.insert(ecu.id.clone(), make_ecu_from_topology(ecu));
+        let ecu_signals = signal_config.ecus.get(&ecu.id);
+        println!(
+            "[SIGNALS] ECU={} {} signal(s), {} start fault(s) from {}",
+            ecu.id,
+            ecu_signals.map_or(0, |e| e.signals.len()),
+            ecu_signals.map_or(0, |e| e.faults.len()),
+            signals_path
+        );
+        signal_tables.insert(
+            ecu.id.clone(),
+            ecu_signals.map(|e| e.signals.clone()).unwrap_or_default(),
+        );
+        initial_ecus.insert(ecu.id.clone(), make_ecu_from_config(ecu, ecu_signals));
     }
 
     let registry: EcuRegistry = Arc::new(RwLock::new(initial_ecus));
@@ -660,12 +714,16 @@ async fn main() {
         let rx_id = u32::from(ecu.can_request_id);
         let tx_id = u32::from(ecu.can_response_id);
 
-        let (ecu_dtcs, ecu_speed) = {
+        let ecu_dtcs = {
             let ecus = registry.read().await;
             let state = ecus.get(&ecu_id).expect("selected ECU must exist");
-            (Arc::clone(&state.dtcs), state.speed)
+            Arc::clone(&state.dtcs)
         };
-        let uds_server = make_uds_server(&ecu_id, ecu_dtcs, ecu_speed);
+        let uds_server = make_uds_server_with_signals(
+            &ecu_id,
+            ecu_dtcs,
+            signal_tables.get(&ecu_id).map_or(&[][..], Vec::as_slice),
+        );
         did_stores.insert(ecu_id.clone(), uds_server.did_store());
         let (dispatcher, actor_thread) =
             spawn_uds_dispatcher(ecu_id.clone(), uds_server, DEFAULT_UDS_QUEUE_CAPACITY);
@@ -737,12 +795,12 @@ async fn main() {
                 panic!("Cannot bind control socket {}: {error}", path.display());
             });
             println!("[CONTROL] Control socket {} (mode 0600)", path.display());
-            let stores: control::DidStores = Arc::new(did_stores);
-            Some(tokio::spawn(control::serve(
-                listener,
-                registry.clone(),
-                stores,
-            )))
+            let state = control::ControlState {
+                registry: registry.clone(),
+                dids: Arc::new(did_stores),
+                signals: Arc::new(signal_tables),
+            };
+            Some(tokio::spawn(control::serve(listener, state)))
         }
         None => {
             println!("[CONTROL] Disabled (SDV_CONTROL_SOCKET not set)");

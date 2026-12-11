@@ -9,6 +9,8 @@
 #
 # The ECUs also open a control socket (SDV_CONTROL_SOCKET, $RUN/front.ctl and rear.ctl). Use:
 #   target/debug/ecu-ctl --zone front list
+#   target/debug/ecu-ctl --zone front signal list ECM
+#   target/debug/ecu-ctl --zone front signal set ECM coolant-temp 105.5
 #   target/debug/ecu-ctl --zone front speed ECM 80
 #   target/debug/ecu-ctl --zone front fault set ECM P0171 0x2F
 #   target/debug/ecu-ctl --zone front fault clear ECM [P0171]
@@ -47,6 +49,7 @@ start_front() {
     alive front && { echo "front already running"; return; }
     svc front sdv-front-ns SDV_ZONE=FRONT SDV_TOPOLOGY="$T" SDV_TLS_CLIENT_CA_CERT="$P/client-ca/ca.crt" \
         SDV_TLS_CERT="$P/zones/front/front-server.crt" SDV_TLS_KEY="$P/zones/front/front-server.key" \
+        SDV_ECU_SIGNALS="$ROOT/platform/config/ecu-signals.toml" \
         SDV_CONTROL_SOCKET="$RUN/front.ctl" "$BIN/virtual-ecu"
     own_ctl front
 }
@@ -54,6 +57,7 @@ start_rear() {
     alive rear && { echo "rear already running"; return; }
     svc rear sdv-rear-ns SDV_ZONE=REAR SDV_TOPOLOGY="$T" SDV_TLS_CLIENT_CA_CERT="$P/client-ca/ca.crt" \
         SDV_TLS_CERT="$P/zones/rear/rear-server.crt" SDV_TLS_KEY="$P/zones/rear/rear-server.key" \
+        SDV_ECU_SIGNALS="$ROOT/platform/config/ecu-signals.toml" \
         SDV_CONTROL_SOCKET="$RUN/rear.ctl" "$BIN/virtual-ecu"
     own_ctl rear
 }
