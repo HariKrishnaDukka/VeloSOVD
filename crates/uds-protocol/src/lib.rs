@@ -10,7 +10,7 @@ pub mod session;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -52,11 +52,27 @@ pub fn new_dtc_store(entries: Vec<DtcEntry>) -> DtcStore {
     Arc::new(Mutex::new(entries))
 }
 
+/// Shared per-ECU data identifier table. Like the DTC store, it can be held outside the
+/// server so a control channel can change a value while the ECU runs.
+pub type DidStore = Arc<Mutex<HashMap<u16, DidEntry>>>;
+
+/// Replace the data of a configured DID. Returns false if the DID is not registered.
+pub fn set_did_data(store: &DidStore, identifier: u16, data: Vec<u8>) -> bool {
+    let mut dids = store.lock().unwrap_or_else(PoisonError::into_inner);
+    match dids.get_mut(&identifier) {
+        Some(entry) => {
+            entry.data = data;
+            true
+        }
+        None => false,
+    }
+}
+
 /// UDS diagnostic server state for one ECU.
 #[derive(Debug)]
 pub struct UdsServer {
     session: SessionManager,
-    dids: HashMap<u16, DidEntry>,
+    dids: DidStore,
     dtcs: DtcStore,
 }
 
@@ -74,7 +90,7 @@ impl UdsServer {
     pub fn with_dtc_store(dtcs: DtcStore) -> Self {
         Self {
             session: SessionManager::default(),
-            dids: HashMap::new(),
+            dids: DidStore::default(),
             dtcs,
         }
     }
@@ -86,7 +102,7 @@ impl UdsServer {
     pub fn with_s3_timeout_and_dtc_store(timeout: Duration, dtcs: DtcStore) -> Self {
         Self {
             session: SessionManager::with_s3_timeout(timeout),
-            dids: HashMap::new(),
+            dids: DidStore::default(),
             dtcs,
         }
     }
@@ -95,9 +111,16 @@ impl UdsServer {
         Arc::clone(&self.dtcs)
     }
 
+    pub fn did_store(&self) -> DidStore {
+        Arc::clone(&self.dids)
+    }
+
     /// Register or replace a DID.
     pub fn register_did(&mut self, entry: DidEntry) {
-        self.dids.insert(entry.identifier, entry);
+        self.dids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(entry.identifier, entry);
     }
 
     pub fn current_session(&self) -> DiagnosticSession {
@@ -122,8 +145,10 @@ impl UdsServer {
         match sid {
             0x10 => diagnostic_session::handle(payload, &mut self.session, now),
             0x22 => {
-                let result =
-                    read_data_by_identifier::handle(payload, self.session.current(), &self.dids);
+                let result = {
+                    let dids = self.dids.lock().unwrap_or_else(PoisonError::into_inner);
+                    read_data_by_identifier::handle(payload, self.session.current(), &dids)
+                };
                 if result.as_ref().is_some_and(|r| r.first() == Some(&0x62)) {
                     self.session.refresh_activity_at(now);
                 }
@@ -242,6 +267,18 @@ mod tests {
             server.process_request(&[0x22, 0xF1]),
             Some(vec![0x7F, 0x22, 0x13])
         );
+    }
+
+    #[test]
+    fn did_changed_through_the_store_shows_in_the_next_read() {
+        let mut server = test_server();
+        let store = server.did_store();
+
+        assert!(set_did_data(&store, 0xF190, b"CHANGED00000000001".to_vec()));
+        let response = server.process_request(&[0x22, 0xF1, 0x90]).unwrap();
+        assert_eq!(&response[3..], b"CHANGED00000000001");
+
+        assert!(!set_did_data(&store, 0x1234, vec![1]));
     }
 
     #[test]

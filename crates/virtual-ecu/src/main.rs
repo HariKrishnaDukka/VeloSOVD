@@ -1,3 +1,4 @@
+mod control;
 mod doip;
 mod isotp;
 mod tls_config;
@@ -497,7 +498,8 @@ fn dtc_code_to_u24(code: &str) -> Option<u32> {
 
 /// Vehicle speed as an OBD-II style data identifier (PID 0x0D mapped into the 0xF4xx range):
 /// one byte, whole km/h. The HTTP value keeps its decimals; the UDS value is rounded and
-/// limited to 0..=255. The value is the one the ECU was started with.
+/// limited to 0..=255. The ECU starts with the topology value; the control channel
+/// (`control.rs`) can change it while the ECU runs.
 const DID_VEHICLE_SPEED: u16 = 0xF40D;
 
 fn speed_did_value(speed_kmh: f64) -> u8 {
@@ -649,6 +651,7 @@ async fn main() {
     let mut uds_actor_threads = Vec::with_capacity(selected_ecus.len());
     let mut doip_dispatchers = HashMap::with_capacity(selected_ecus.len());
     let mut diagnostic_dispatchers = HashMap::with_capacity(selected_ecus.len());
+    let mut did_stores = HashMap::with_capacity(selected_ecus.len());
 
     for ecu in selected_ecus.iter().cloned() {
         let logical_address = ecu.doip_logical_address;
@@ -663,6 +666,7 @@ async fn main() {
             (Arc::clone(&state.dtcs), state.speed)
         };
         let uds_server = make_uds_server(&ecu_id, ecu_dtcs, ecu_speed);
+        did_stores.insert(ecu_id.clone(), uds_server.did_store());
         let (dispatcher, actor_thread) =
             spawn_uds_dispatcher(ecu_id.clone(), uds_server, DEFAULT_UDS_QUEUE_CAPACITY);
         uds_actor_threads.push((ecu_id.clone(), actor_thread));
@@ -721,6 +725,30 @@ async fn main() {
         "[DoIP] TCP listener active at {} | entity logical address 0x{:04X}",
         doip_bind_address, doip_entity_address
     );
+
+    // Optional control channel (SIL): only when SDV_CONTROL_SOCKET names a path.
+    let control_socket = std::env::var("SDV_CONTROL_SOCKET")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from);
+    let control_task = match &control_socket {
+        Some(path) => {
+            let listener = control::bind(path).unwrap_or_else(|error| {
+                panic!("Cannot bind control socket {}: {error}", path.display());
+            });
+            println!("[CONTROL] Control socket {} (mode 0600)", path.display());
+            let stores: control::DidStores = Arc::new(did_stores);
+            Some(tokio::spawn(control::serve(
+                listener,
+                registry.clone(),
+                stores,
+            )))
+        }
+        None => {
+            println!("[CONTROL] Disabled (SDV_CONTROL_SOCKET not set)");
+            None
+        }
+    };
 
     let diagnostic_router = Router::new()
         .route("/ecus/{id}/diagnostics/requests", post(diagnostic_request))
@@ -782,6 +810,13 @@ async fn main() {
         .await;
 
     shutdown_task.abort();
+
+    if let Some(task) = control_task {
+        task.abort();
+    }
+    if let Some(path) = &control_socket {
+        let _ = std::fs::remove_file(path);
+    }
 
     running.store(false, Ordering::Release);
     let _ = doip_shutdown_tx.send(true);

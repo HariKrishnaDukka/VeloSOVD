@@ -7,6 +7,12 @@
 #   tools/dev_stack.sh front    restart only the FRONT ECU (its simulated fault comes back)
 #   tools/dev_stack.sh down     stop everything and remove the network
 #
+# The ECUs also open a control socket (SDV_CONTROL_SOCKET, $RUN/front.ctl and rear.ctl). Use:
+#   target/debug/ecu-ctl --zone front list
+#   target/debug/ecu-ctl --zone front speed ECM 80
+#   target/debug/ecu-ctl --zone front fault set ECM P0171 0x2F
+#   target/debug/ecu-ctl --zone front fault clear ECM [P0171]
+#
 # Needs: cargo build --workspace done, pki/dev and auth/users.toml present (from M1).
 # Asks for your sudo password once, then runs everything as root.
 set -euo pipefail
@@ -40,12 +46,16 @@ svc() {
 start_front() {
     alive front && { echo "front already running"; return; }
     svc front sdv-front-ns SDV_ZONE=FRONT SDV_TOPOLOGY="$T" SDV_TLS_CLIENT_CA_CERT="$P/client-ca/ca.crt" \
-        SDV_TLS_CERT="$P/zones/front/front-server.crt" SDV_TLS_KEY="$P/zones/front/front-server.key" "$BIN/virtual-ecu"
+        SDV_TLS_CERT="$P/zones/front/front-server.crt" SDV_TLS_KEY="$P/zones/front/front-server.key" \
+        SDV_CONTROL_SOCKET="$RUN/front.ctl" "$BIN/virtual-ecu"
+    own_ctl front
 }
 start_rear() {
     alive rear && { echo "rear already running"; return; }
     svc rear sdv-rear-ns SDV_ZONE=REAR SDV_TOPOLOGY="$T" SDV_TLS_CLIENT_CA_CERT="$P/client-ca/ca.crt" \
-        SDV_TLS_CERT="$P/zones/rear/rear-server.crt" SDV_TLS_KEY="$P/zones/rear/rear-server.key" "$BIN/virtual-ecu"
+        SDV_TLS_CERT="$P/zones/rear/rear-server.crt" SDV_TLS_KEY="$P/zones/rear/rear-server.key" \
+        SDV_CONTROL_SOCKET="$RUN/rear.ctl" "$BIN/virtual-ecu"
+    own_ctl rear
 }
 start_central() {
     alive central && { echo "central already running"; return; }
@@ -64,9 +74,23 @@ start_auth() {
         SDV_TLS_SERVER_KEY="$P/central/central-server.key" "$BIN/auth-service"
 }
 
+# own_ctl <name>: the ECU runs as root; hand its control socket (mode 0600) to the user who
+# ran sudo, so that ecu-ctl can be used without sudo.
+own_ctl() {
+    [ -n "${SUDO_UID:-}" ] || return 0
+    for _ in $(seq 1 10); do
+        if [ -S "$RUN/$1.ctl" ]; then
+            chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$RUN/$1.ctl"
+            return 0
+        fi
+        sleep 0.3
+    done
+    echo "warning: control socket $RUN/$1.ctl did not appear" >&2
+}
+
 stop_one() {
     if alive "$1"; then kill "$(cat "$RUN/$1.pid")" 2>/dev/null || true; fi
-    rm -f "$RUN/$1.pid"
+    rm -f "$RUN/$1.pid" "$RUN/$1.ctl"
 }
 
 case "${1:-}" in
