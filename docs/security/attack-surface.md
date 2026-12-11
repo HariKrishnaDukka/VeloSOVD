@@ -47,6 +47,7 @@ Phase P1: everything runs on one Linux PC. Source reviewed: `main` at `b201ceb`.
 | AS-13 | Audit and login logs | `audit/central-audit.jsonl` (rotation at 10 MiB), `auth-events.jsonl` | Files | OS user | Central chain verified by `sovd-server --verify-audit`; login events are not chained (DEV-AUTH-01) | Chain check run in live runs |
 | AS-14 | Supply chain and CI | `Cargo.lock`, `sovd-studio/package-lock.json`, `.github/workflows/ci.yml` | GitHub Actions | Repository access | `cargo audit` and `cargo deny` in CI (`deny.toml`, no advisory ignores); lockfiles; 14-day dependency age rule (`tools/check_dep_age.py`) | `npm audit` step added in S1 (first CI run pending); the Tauri lockfile is not audited in CI (DEV-SECT-08); findings F-001 and F-002 |
 | AS-15 | Privileged helper scripts | `tools/dev_stack.sh`, `setup_sovd_network.sh`, `studio_tunnels.sh` (run as root) | Shell | sudo | Development only | Not reviewed in S0 |
+| AS-16 | Virtual ECU control socket | virtual-ecu, only when `SDV_CONTROL_SOCKET` is set (dev stack: `$RUN/front.ctl`, `rear.ctl`) | Text lines over a Unix socket | File permissions only (mode 0600; the dev stack gives the socket to the user who ran sudo) | Off unless the variable is set; 256-byte line limit; 5 s read timeout; a path that is not a socket is refused (DEV-UDS-08) | Unit tests in `crates/virtual-ecu/src/control.rs`; not tested live |
 
 ## Not present in P1
 
